@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Udhyana Staff Hub</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #080a0e;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+    }
+    .logo {
+      width: 64px;
+      height: 64px;
+      background: #141b24;
+      border: 2px solid #d6ff01;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+      font-weight: 900;
+      color: #d6ff01;
+      margin-bottom: 20px;
+      box-shadow: 0 0 20px rgba(214, 255, 1, 0.2);
+    }
+    h1 {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    h1 span { color: #d6ff01; }
+    p {
+      font-size: 13px;
+      color: #8fa0b2;
+      margin-bottom: 24px;
+      line-height: 1.5;
+      max-width: 320px;
+    }
+    .card {
+      background: #111722;
+      border: 1px solid #1f2a3a;
+      border-radius: 16px;
+      padding: 20px;
+      width: 100%;
+      max-width: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      text-align: left;
+    }
+    label {
+      font-size: 11px;
+      font-weight: 700;
+      color: #8fa0b2;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    input {
+      background: #0b0f16;
+      border: 1px solid #233042;
+      color: #ffffff;
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+      width: 100%;
+    }
+    input:focus {
+      border-color: #d6ff01;
+    }
+    button {
+      background: #d6ff01;
+      color: #0c1016;
+      border: none;
+      padding: 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 800;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(214, 255, 1, 0.25);
+    }
+    button:active {
+      transform: scale(0.98);
+    }
+    .status {
+      font-size: 12px;
+      min-height: 18px;
+      text-align: center;
+      margin-top: 4px;
+    }
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid rgba(214, 255, 1, 0.2);
+      border-top-color: #d6ff01;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 20px auto;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div class="logo">U</div>
+  <h1>UDHYANA <span>STAFF</span></h1>
+  <p>Local Lounge Station & Time Manager</p>
+
+  <div id="loadingBox">
+    <div class="spinner"></div>
+    <div style="font-size: 13px; color: #8fa0b2;">Connecting to Reception PC...</div>
+  </div>
+
+  <div id="setupCard" class="card" style="display: none;">
+    <div style="font-size: 14px; font-weight: 700; color: #fff;">Connect to Reception Hub</div>
+    <div style="font-size: 12px; color: #8fa0b2; margin-top: -6px;">Enter the local IP address of the main counter PC.</div>
+    <div>
+      <label>Reception PC Address</label>
+      <input type="text" id="serverInput" placeholder="http://192.168.1.50:3000" value="http://192.168.1.">
+    </div>
+    <button onclick="connectToServer()">Connect to Hub</button>
+    <div id="statusMsg" class="status"></div>
+  </div>
+
+  <script>
+    const savedUrl = localStorage.getItem('udhyana_server_url');
+
+    function checkAndRedirect(url) {
+      const cleanUrl = url.replace(/\/+$/, '');
+      fetch(cleanUrl + '/api/terminal?action=catalog-and-live', { method: 'GET', cache: 'no-store' })
+        .then(res => {
+          if (res.ok) {
+            localStorage.setItem('udhyana_server_url', cleanUrl);
+            window.location.replace(cleanUrl + '/staff');
+          } else {
+            showSetup('Hub reached, but server returned HTTP ' + res.status);
+          }
+        })
+        .catch(err => {
+          showSetup('Could not reach ' + cleanUrl + '. Verify Wi-Fi and PC IP.');
+        });
+    }
+
+    function showSetup(msg) {
+      document.getElementById('loadingBox').style.display = 'none';
+      document.getElementById('setupCard').style.display = 'flex';
+      if (savedUrl) {
+        document.getElementById('serverInput').value = savedUrl;
+      }
+      if (msg) {
+        const s = document.getElementById('statusMsg');
+        s.innerText = msg;
+        s.style.color = '#ff4455';
+      }
+    }
+
+    function connectToServer() {
+      const val = document.getElementById('serverInput').value.trim();
+      if (!val) return;
+      let target = val;
+      if (!target.startsWith('http://') && !target.startsWith('https://')) {
+        target = 'http://' + target;
+      }
+      const s = document.getElementById('statusMsg');
+      s.innerText = 'Testing connection...';
+      s.style.color = '#d6ff01';
+      checkAndRedirect(target);
+    }
+
+    // Attempt automatic redirect if saved, otherwise check current origin
+    if (savedUrl) {
+      checkAndRedirect(savedUrl);
+    } else if (window.location.protocol.startsWith('http') && window.location.hostname !== 'localhost') {
+      checkAndRedirect(window.location.origin);
+    } else {
+      setTimeout(() => showSetup(), 500);
+    }
+  </script>
+</body>
+</html>

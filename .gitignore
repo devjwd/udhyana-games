@@ -50,3 +50,6 @@ next-env.d.ts
 /release/
 *.exe
 
+# ide
+.idea/
+

@@ -1,0 +1,794 @@
+/* Udhyana Games - Mobile Staff App Styles */
+
+.mobileContainer {
+  min-height: 100vh;
+  max-width: 480px;
+  margin: 0 auto;
+  background-color: #080a0e;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
+}
+
+/* Header */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(12, 16, 22, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid #1f2732;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brandInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brandLogo {
+  width: 32px;
+  height: 32px;
+  background: #18202b;
+  border: 1px solid #2d3846;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #d6ff01;
+  font-weight: 900;
+  font-size: 16px;
+}
+
+.brandTitles h1 {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  margin: 0;
+  text-transform: uppercase;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brandTitles span {
+  color: #d6ff01;
+}
+
+.connBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #8da0b5;
+  margin-top: 1px;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.dotOnline {
+  background: #00ff66;
+  box-shadow: 0 0 8px #00ff66;
+}
+
+.dotOffline {
+  background: #ff3344;
+  box-shadow: 0 0 8px #ff3344;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.iconBtn {
+  background: #141b24;
+  border: 1px solid #25303d;
+  color: #c0cddc;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.iconBtn:active {
+  transform: scale(0.92);
+  background: #1d2836;
+}
+
+/* Main Body Content */
+.mainContent {
+  flex: 1;
+  padding: 14px 14px 90px 14px;
+  overflow-y: auto;
+}
+
+/* Filter / Stats Bar */
+.filterBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.filterBar::-webkit-scrollbar {
+  display: none;
+}
+
+.pillBtn {
+  background: #121820;
+  border: 1px solid #232d3a;
+  color: #8f9fad;
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pillActive {
+  background: #d6ff01;
+  color: #0c1016;
+  border-color: #d6ff01;
+  font-weight: 700;
+}
+
+/* Station Cards */
+.stationList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stationCard {
+  background: #111722;
+  border: 1px solid #1f2a3a;
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.cardOccupiedPrepaid {
+  border-left: 4px solid #00c8ff;
+}
+
+.cardOccupiedPostpaid {
+  border-left: 4px solid #b845ff;
+}
+
+.cardPaused {
+  border-left: 4px solid #ffaa00;
+}
+
+.cardExpired {
+  border-left: 4px solid #ff3344;
+  background: #181116;
+}
+
+.cardAvailable {
+  border-left: 4px solid #2ecc71;
+  opacity: 0.95;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.stationIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stationIconBox {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #192230;
+  border: 1px solid #293748;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+}
+
+.stationTitles h3 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0;
+  color: #ffffff;
+}
+
+.stationTitles p {
+  font-size: 11px;
+  color: #7b8e9f;
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.statusBadge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.statusAvailable {
+  background: rgba(46, 204, 113, 0.15);
+  color: #2ecc71;
+  border: 1px solid rgba(46, 204, 113, 0.3);
+}
+
+.statusPrepaid {
+  background: rgba(0, 200, 255, 0.15);
+  color: #00c8ff;
+  border: 1px solid rgba(0, 200, 255, 0.3);
+}
+
+.statusPostpaid {
+  background: rgba(184, 69, 255, 0.15);
+  color: #d175ff;
+  border: 1px solid rgba(184, 69, 255, 0.3);
+}
+
+.statusPaused {
+  background: rgba(255, 170, 0, 0.15);
+  color: #ffaa00;
+  border: 1px solid rgba(255, 170, 0, 0.3);
+}
+
+.statusExpired {
+  background: rgba(255, 51, 68, 0.2);
+  color: #ff3344;
+  border: 1px solid rgba(255, 51, 68, 0.4);
+  animation: pulseExpire 1.5s infinite;
+}
+
+@keyframes pulseExpire {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Timer Display Area */
+.timerBox {
+  background: #0b0f16;
+  border: 1px solid #1a2330;
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.timerLabelGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.playerTag {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.billingModeLabel {
+  font-size: 11px;
+  color: #7b8e9f;
+  margin-top: 2px;
+}
+
+.timeCountdown {
+  font-family: 'Courier New', Courier, monospace, monospace;
+  font-size: 24px;
+  font-weight: 800;
+  color: #d6ff01;
+  letter-spacing: 0.05em;
+  text-align: right;
+}
+
+.timeExpiredText {
+  color: #ff3344;
+}
+
+.timePostpaidCountup {
+  color: #d175ff;
+}
+
+.postpaidMoney {
+  font-size: 12px;
+  font-weight: 700;
+  color: #a4b4c6;
+  text-align: right;
+  margin-top: 2px;
+}
+
+/* Station Quick Actions */
+.quickActionsRow {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.btnTimeAdd {
+  flex: 1;
+  background: #182230;
+  border: 1px solid #2b394b;
+  color: #ffffff;
+  padding: 9px 4px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.12s ease;
+}
+
+.btnTimeAdd:active {
+  background: #d6ff01;
+  color: #0c1016;
+  transform: scale(0.95);
+}
+
+.btnControl {
+  background: #141b24;
+  border: 1px solid #243140;
+  color: #c4d3e2;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.btnControl:active {
+  background: #202b3a;
+  transform: scale(0.95);
+}
+
+.btnEnd {
+  background: rgba(255, 51, 68, 0.12);
+  border: 1px solid rgba(255, 51, 68, 0.3);
+  color: #ff5566;
+}
+
+.btnEnd:active {
+  background: #ff3344;
+  color: #ffffff;
+}
+
+.btnStartVacant {
+  width: 100%;
+  background: rgba(214, 255, 1, 0.08);
+  border: 1px dashed rgba(214, 255, 1, 0.4);
+  color: #d6ff01;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: all 0.15s ease;
+}
+
+.btnStartVacant:active {
+  background: #d6ff01;
+  color: #0c1016;
+  border-style: solid;
+}
+
+/* ========================================================
+   Entry Point / Start Session Tab
+   ======================================================== */
+.startContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modeToggleBox {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #10161f;
+  border: 1px solid #202a37;
+  border-radius: 10px;
+  padding: 4px;
+  gap: 4px;
+}
+
+.modeBtn {
+  background: transparent;
+  border: none;
+  color: #8b9baa;
+  padding: 12px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.modeBtnSubtitle {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.modeBtnActivePrepaid {
+  background: #00c8ff;
+  color: #061118;
+  box-shadow: 0 2px 10px rgba(0, 200, 255, 0.3);
+}
+
+.modeBtnActivePostpaid {
+  background: #b845ff;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(184, 69, 255, 0.3);
+}
+
+.formCard {
+  background: #111722;
+  border: 1px solid #1f2a3a;
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: #9cb1c5;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.inputField, .selectField {
+  background: #0b0f16;
+  border: 1px solid #233042;
+  color: #ffffff;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  outline: none;
+  width: 100%;
+}
+
+.inputField:focus, .selectField:focus {
+  border-color: #d6ff01;
+}
+
+.durationGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.durTile {
+  background: #0d121a;
+  border: 1px solid #212c3b;
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.durTileSelected {
+  background: rgba(214, 255, 1, 0.1);
+  border-color: #d6ff01;
+  color: #d6ff01;
+}
+
+.durTileTime {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.durTilePrice {
+  font-size: 11px;
+  color: #8da1b4;
+  margin-top: 2px;
+}
+
+.durTileSelected .durTilePrice {
+  color: #d6ff01;
+}
+
+.btnSubmitLaunch {
+  background: #d6ff01;
+  color: #0c1016;
+  border: none;
+  padding: 15px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  box-shadow: 0 4px 18px rgba(214, 255, 1, 0.25);
+  margin-top: 6px;
+  transition: all 0.15s ease;
+}
+
+.btnSubmitLaunch:active {
+  transform: scale(0.98);
+  opacity: 0.9;
+}
+
+.btnSubmitPostpaid {
+  background: #b845ff;
+  color: #ffffff;
+  box-shadow: 0 4px 18px rgba(184, 69, 255, 0.3);
+}
+
+.infoBanner {
+  background: rgba(184, 69, 255, 0.08);
+  border: 1px dashed rgba(184, 69, 255, 0.35);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 12px;
+  color: #d69fff;
+  line-height: 1.4;
+}
+
+/* ========================================================
+   History Page / Tab
+   ======================================================== */
+.historyContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kpiCard {
+  background: linear-gradient(135deg, #131c28 0%, #172435 100%);
+  border: 1px solid #27374b;
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kpiTitle {
+  font-size: 11px;
+  text-transform: uppercase;
+  color: #8ba0b5;
+  letter-spacing: 0.05em;
+}
+
+.kpiValue {
+  font-size: 22px;
+  font-weight: 800;
+  color: #d6ff01;
+  margin-top: 2px;
+}
+
+.kpiSessions {
+  font-size: 13px;
+  color: #ffffff;
+  font-weight: 600;
+  text-align: right;
+}
+
+.historyList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.historyItem {
+  background: #101620;
+  border: 1px solid #1c2635;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.histStation {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.histPlayer {
+  font-size: 12px;
+  color: #8fa0b2;
+}
+
+.histTime {
+  font-size: 11px;
+  color: #63768a;
+  margin-top: 2px;
+}
+
+.histBadgePrepaid {
+  font-size: 10px;
+  background: rgba(0, 200, 255, 0.12);
+  color: #00c8ff;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.histBadgePostpaid {
+  font-size: 10px;
+  background: rgba(184, 69, 255, 0.15);
+  color: #d175ff;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+/* ========================================================
+   Settings Tab
+   ======================================================== */
+.settingsContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Modal Overlay */
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.modalSheet {
+  background: #111722;
+  border-top: 1px solid #29384a;
+  border-radius: 16px 16px 0 0;
+  width: 100%;
+  max-width: 480px;
+  padding: 20px 18px 30px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: slideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modalHeader h2 {
+  font-size: 16px;
+  font-weight: 800;
+  margin: 0;
+  color: #ffffff;
+}
+
+.closeModalBtn {
+  background: #192330;
+  border: none;
+  color: #8ea1b4;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+/* Bottom Navigation Bar */
+.bottomNav {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 480px;
+  background: rgba(12, 16, 22, 0.98);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid #1f2732;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) 4px;
+  z-index: 60;
+}
+
+.navItem {
+  background: transparent;
+  border: none;
+  color: #6d7f92;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.navItemActive {
+  color: #d6ff01;
+}
+
+.navIcon {
+  font-size: 18px;
+}
+
+.navLabel {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}

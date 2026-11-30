@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-11-03T12:01:06.876Z",
+  "updatedAt": "2026-11-30T15:12:19.933Z",
   "cloudConnected": true,
   "consoles": [
     {
@@ -124,6 +124,24 @@
       "billingType": "PREPAID",
       "startTime": "2026-11-03T11:56:30.937Z",
       "endTime": "2026-11-03T12:56:30.937Z"
+    },
+    {
+      "id": "sess_off_1794666678101_j4ia4",
+      "consoleId": "PS5",
+      "guestName": "atta  ullaj",
+      "status": "COMPLETED",
+      "billingType": "PREPAID",
+      "startTime": "2026-11-14T14:31:18.101Z",
+      "endTime": "2026-11-14T15:31:18.101Z"
+    },
+    {
+      "id": "sess_off_1794666852493_85w30",
+      "consoleId": "Xbox series X",
+      "guestName": "jawad",
+      "status": "COMPLETED",
+      "billingType": "PREPAID",
+      "startTime": "2026-11-14T14:34:12.493Z",
+      "endTime": "2026-11-14T18:34:12.493Z"
     }
   ],
   "orders": [
@@ -133,6 +151,20 @@
       "paymentMethod": "cash",
       "walkInName": "jawad",
       "createdAt": "2026-11-03T11:56:30.937Z"
+    },
+    {
+      "id": "off_1794666678101_j4ia4",
+      "totalAmount": 300,
+      "paymentMethod": "cash",
+      "walkInName": "atta  ullaj",
+      "createdAt": "2026-11-14T14:31:18.101Z"
+    },
+    {
+      "id": "off_1794666852493_85w30",
+      "totalAmount": 1880,
+      "paymentMethod": "cash",
+      "walkInName": "jawad",
+      "createdAt": "2026-11-14T14:34:12.493Z"
     }
   ]
 }

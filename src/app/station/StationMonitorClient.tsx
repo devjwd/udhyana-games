@@ -211,12 +211,12 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
               if (targetUrl) {
                 cache.match(targetUrl).then((matched) => {
                   if (!matched) {
-                    cache.add(targetUrl).catch(() => {});
+                    cache.add(targetUrl).catch(() => { });
                   }
                 });
               }
             });
-          }).catch(() => {});
+          }).catch(() => { });
         }
       } catch {
         // Silently continue if offline
@@ -392,9 +392,9 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
   const toggleFullscreen = () => {
     stationSounds.playClick();
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => { });
     } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
+      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => { });
     }
   };
 
@@ -411,7 +411,7 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
       localStorage.setItem('station_kiosk_active', 'true');
     }
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => { });
     }
     setHasStartedKiosk(true);
     if (!isEndingSoon && !isTimeUp) {

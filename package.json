@@ -17,7 +17,9 @@
     "db:inspect": "node scripts/inspect-db.mjs",
     "db:test": "node scripts/test-db.mjs",
     "admin:make": "node scripts/make-admin.mjs",
-    "icons:generate": "node scripts/generate_icons.js"
+    "icons:generate": "node scripts/generate_icons.js",
+    "build:apk": "node scripts/build-apk.mjs",
+    "open:android": "npx cap open android"
   },
   "dependencies": {
     "@next-auth/prisma-adapter": "^1.0.7",
@@ -37,6 +39,9 @@
     "wake_on_lan": "^1.0.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/cli": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
     "@prisma/config": "^7.9.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
