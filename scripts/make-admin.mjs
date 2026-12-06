@@ -9,13 +9,29 @@ if (!connStr) {
 }
 
 const pool = new Pool({
-  connectionString: connStr,
-  ssl: { rejectUnauthorized: false }
+  connectionString: connStr
 });
 
 async function makeAdmin() {
-  const target = process.argv[2] || 'admin@udhyanagames.com';
-  const customPassword = process.argv[3] || 'Admin#Initial2026';
+  const target = process.argv[2]?.trim();
+  if (!target) {
+    console.error('❌ Usage: node scripts/make-admin.mjs <email-or-username>');
+    await pool.end();
+    process.exit(1);
+  }
+
+  let customPassword = process.env.ADMIN_PASSWORD?.trim();
+  if (!customPassword) {
+    customPassword = Array.from({ length: 24 }, () =>
+      'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*'
+        .charAt(Math.floor(Math.random() * 64))
+    ).join('');
+  }
+  if (customPassword.length < 12) {
+    console.error('❌ ADMIN_PASSWORD must be at least 12 characters.');
+    await pool.end();
+    process.exit(1);
+  }
 
   console.log(`\n👑 Admin Account Setup Script`);
   console.log(`---------------------------------`);

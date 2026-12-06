@@ -64,7 +64,10 @@ export default function PodDiagnosticClient() {
     setPingStatus('testing');
     const start = performance.now();
     try {
-      const res = await fetch('/api/station-display', { cache: 'no-store' });
+      const res = await fetch('/api/station-display', {
+        cache: 'no-store',
+        headers: { 'x-pod-token': localStorage.getItem('udhyana_pod_token') || '' }
+      });
       const elapsed = Math.round(performance.now() - start);
       if (res.ok) {
         setLatencyMs(elapsed);
@@ -121,7 +124,10 @@ export default function PodDiagnosticClient() {
     try {
       const res = await fetch('/api/station-display', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-pod-token': localStorage.getItem('udhyana_pod_token') || ''
+        },
         body: JSON.stringify({
           stationId: 'DIAGNOSTIC_POD',
           stationName: 'NEC Diagnostic Tablet',

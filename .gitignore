@@ -37,6 +37,15 @@ dev.db
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# Sensitive local operational data and generated artifacts
+/local_database/*.json
+/local_database/*.mac
+!/local_database/*.example.json
+*.apk
+server_ip.txt
+/public/images/uploads/
 
 # vercel
 .vercel

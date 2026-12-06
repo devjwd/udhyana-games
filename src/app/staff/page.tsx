@@ -53,7 +53,7 @@ export default function MobileStaffPortal() {
 
   // Connection & Auth
   const [serverUrl, setServerUrl] = useState<string>('');
-  const [staffPin, setStaffPin] = useState<string>('1234');
+  const [staffPin, setStaffPin] = useState<string>('');
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
   const [connectionMsg, setConnectionMsg] = useState<string>('');
@@ -100,7 +100,7 @@ export default function MobileStaffPortal() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const storedUrl = localStorage.getItem('udhyana_server_url') || window.location.origin;
-      const storedPin = localStorage.getItem('udhyana_staff_pin') || '1234';
+      const storedPin = localStorage.getItem('udhyana_staff_pin') || '';
       const storedSound = localStorage.getItem('udhyana_staff_sound') !== 'false';
       const storedVib = localStorage.getItem('udhyana_staff_vib') !== 'false';
 
@@ -156,10 +156,7 @@ export default function MobileStaffPortal() {
 
     try {
       const res = await fetch(`${baseUrl}/api/terminal?action=catalog-and-live`, {
-        headers: {
-          'x-terminal-secret': staffPin,
-          'x-staff-pin': staffPin,
-        },
+        credentials: 'include',
         cache: 'no-store',
       });
 
@@ -203,10 +200,7 @@ export default function MobileStaffPortal() {
 
     try {
       const res = await fetch(`${baseUrl}/api/terminal?action=history`, {
-        headers: {
-          'x-terminal-secret': staffPin,
-          'x-staff-pin': staffPin,
-        },
+        credentials: 'include',
         cache: 'no-store',
       });
 
@@ -309,10 +303,10 @@ export default function MobileStaffPortal() {
     triggerVibration(50);
     const res = await fetch(`${baseUrl}/api/terminal`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        'x-terminal-secret': staffPin,
-        'x-staff-pin': staffPin,
+        // Staff authentication is supplied by the NextAuth session cookie.
       },
       body: JSON.stringify(payload),
     });
@@ -998,7 +992,7 @@ export default function MobileStaffPortal() {
                 <input
                   type="password"
                   className={styles.inputField}
-                  placeholder="1234"
+                  placeholder="Device PIN"
                   value={staffPin}
                   onChange={(e) => setStaffPin(e.target.value)}
                 />

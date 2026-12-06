@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import fs from 'fs';
 import path from 'path';
+import { requirePod, requireStaff } from '@/lib/apiAuth';
+import {
+  stationState,
+  type RemoteVideoCommand,
+  type StationTestCommand,
+} from '@/lib/stationState';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -28,30 +34,16 @@ interface RawSession {
 }
 
 // Pending staff assistance calls map: stationId -> { stationName, time }
-const activeStaffCalls: Map<string, { stationName: string; time: Date }> = new Map();
-
-export interface RemoteVideoCommand {
-  url: string;
-  title?: string;
-  loop?: boolean;
-  autoClose?: boolean;
-  timestamp: number;
-}
-
-export interface StationTestCommand {
-  testType: 'LOCATE' | 'WARNING' | 'EXPIRED' | 'RELOAD';
-  label?: string;
-  timestamp: number;
-}
+const activeStaffCalls = stationState.activeStaffCalls;
 
 // Active Remote Video commands map: stationId -> RemoteVideoCommand
-const activeStationVideos: Map<string, RemoteVideoCommand> = new Map();
+const activeStationVideos = stationState.activeStationVideos;
 
 // Active Remote Test commands map: stationId -> StationTestCommand
-const activeTestCommands: Map<string, StationTestCommand> = new Map();
+const activeTestCommands = stationState.activeTestCommands;
 
 // Active Station Heartbeats map: stationId -> { lastSeen: number, ip: string }
-const activeStationHeartbeats: Map<string, { lastSeen: number; ip: string }> = new Map();
+const activeStationHeartbeats = stationState.activeStationHeartbeats;
 
 const VIDEO_STATE_PATH = path.join(process.cwd(), 'local_database', 'remote_video_state.json');
 
@@ -86,6 +78,10 @@ function persistVideoState() {
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const stationParam = searchParams.get('stationId') || searchParams.get('id');
+
+  if (stationParam && !requirePod(req)) {
+    return NextResponse.json({ success: false, error: 'Unauthorized pod access.' }, { status: 401 });
+  }
 
   let dbConsoles: ConsoleItem[] = [];
   let dbSessions: RawSession[] = [];
@@ -321,6 +317,24 @@ export async function POST(req: NextRequest) {
 
     ensureVideoStateLoaded();
 
+    const staffActions = new Set([
+      'TRIGGER_TEST',
+      'CLEAR_TEST',
+      'GET_FLEET_STATUS',
+      'PLAY_VIDEO',
+      'STOP_VIDEO',
+      'GET_ACTIVE_VIDEOS',
+      'DISMISS_CALL',
+    ]);
+
+    if (staffActions.has(action) && !(await requireStaff(req))) {
+      return NextResponse.json({ success: false, error: 'Unauthorized staff access.' }, { status: 401 });
+    }
+
+    if ((!action || action === 'CALL_STAFF') && !requirePod(req)) {
+      return NextResponse.json({ success: false, error: 'Unauthorized pod access.' }, { status: 401 });
+    }
+
     if (action === 'TRIGGER_TEST') {
       const cmd: StationTestCommand = {
         testType: testType || 'LOCATE',
@@ -361,6 +375,20 @@ export async function POST(req: NextRequest) {
     if (action === 'PLAY_VIDEO') {
       if (!url) {
         return NextResponse.json({ success: false, error: 'url is required to play video' }, { status: 400 });
+      }
+      let allowed = false;
+      if (typeof url === 'string' && url.startsWith('/videos/')) {
+        allowed = true;
+      } else if (typeof url === 'string') {
+        try {
+          const parsed = new URL(url);
+          allowed = parsed.protocol === 'https:' && parsed.hostname === 'udhyanagames.com';
+        } catch {
+          allowed = false;
+        }
+      }
+      if (!allowed) {
+        return NextResponse.json({ success: false, error: 'Unsafe or unapproved video URL.' }, { status: 400 });
       }
       const cmd: RemoteVideoCommand = {
         url,

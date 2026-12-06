@@ -45,6 +45,28 @@ async function requireUserOrStaff(targetUserId: string) {
   return session;
 }
 
+function validatePasswordStrength(password: string, minimumLength: number = 8): void {
+  if (password.length < minimumLength) {
+    throw new Error(`Password must be at least ${minimumLength} characters.`);
+  }
+  const commonPasswords = new Set([
+    'password',
+    'password123',
+    '12345678',
+    '123456789',
+    'qwerty123',
+    'admin123',
+    'welcome123',
+  ]);
+  if (commonPasswords.has(password.toLowerCase())) {
+    throw new Error('Password is too common.');
+  }
+}
+
+function normalizePhone(phone: string): string {
+  return phone.replace(/[^\d]/g, '');
+}
+
 // ========================
 // GLOBAL SETTINGS (Cached)
 // ========================
@@ -734,10 +756,15 @@ export async function registerOnlineUser(data: {
   const { username, password, email, phone, fullName } = data;
 
   if (!username.trim() || username.trim().length < 3) throw new Error('Gamer Tag must be at least 3 characters.');
-  if (!password || password.length < 6) throw new Error('Password must be at least 6 characters.');
+  validatePasswordStrength(password, 8);
   if (!email || !email.includes('@')) throw new Error('Valid email is required.');
   if (!phone.trim()) throw new Error('Phone number is required.');
   if (!fullName.trim()) throw new Error('Full name is required.');
+  const normalizedPhone = normalizePhone(phone);
+  if (normalizedPhone.length < 7) throw new Error('A valid phone number is required.');
+  if (/^\d+$/.test(username.trim()) || username.includes('@')) {
+    throw new Error('Gamer Tag cannot be all digits or contain @.');
+  }
 
   const hashedPassword = await bcrypt.hash(password, 12);
 
@@ -748,7 +775,7 @@ export async function registerOnlineUser(data: {
           username: username.trim(),
           password: hashedPassword,
           email: email.trim().toLowerCase(),
-          phone: phone.trim(),
+          phone: normalizedPhone,
           fullName: fullName.trim(),
           name: fullName.trim(),
           status: 'APPROVED',
@@ -810,9 +837,16 @@ export async function getAllUsersWithRoles() {
 }
 
 export async function promoteUserToStaff(userId: string, role: string) {
-  const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
-  if (adminCount > 0) {
-    await requireAdminAuth();
+  await requireAdminAuth();
+  if (!['USER', 'RECEPTIONIST', 'ADMIN'].includes(role)) {
+    throw new Error('Invalid role.');
+  }
+  if (role !== 'ADMIN') {
+    const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    if (target?.role === 'ADMIN') {
+      const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
+      if (adminCount <= 1) throw new Error('Cannot demote the only remaining Administrator account.');
+    }
   }
 
   const updated = await prisma.user.update({
@@ -826,6 +860,14 @@ export async function promoteUserToStaff(userId: string, role: string) {
 
 export async function updateUserRole(userId: string, role: string) {
   await requireAdminAuth();
+  if (!['USER', 'RECEPTIONIST', 'ADMIN'].includes(role)) {
+    throw new Error('Invalid role.');
+  }
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (target?.role === 'ADMIN' && role !== 'ADMIN') {
+    const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
+    if (adminCount <= 1) throw new Error('Cannot demote the only remaining Administrator account.');
+  }
   const updated = await prisma.user.update({
     where: { id: userId },
     data: { role }
@@ -945,6 +987,9 @@ export async function updateCustomerProfile(userId: string, data: { fullName?: s
   await requireAdminAuth();
   if (data.username) {
     const cleanUsername = data.username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (!cleanUsername || /^\d+$/.test(cleanUsername) || cleanUsername.includes('@')) {
+      throw new Error('Gamer Tag cannot be all digits or contain @.');
+    }
     const existing = await prisma.user.findFirst({
       where: { username: cleanUsername, NOT: { id: userId } }
     });
@@ -952,6 +997,10 @@ export async function updateCustomerProfile(userId: string, data: { fullName?: s
       throw new Error(`Username @${cleanUsername} is already taken.`);
     }
     data.username = cleanUsername;
+  }
+  if (data.phone !== undefined) {
+    const normalizedPhone = normalizePhone(data.phone);
+    data.phone = normalizedPhone || undefined;
   }
   const updated = await prisma.user.update({
     where: { id: userId },
@@ -964,9 +1013,10 @@ export async function updateCustomerProfile(userId: string, data: { fullName?: s
 
 export async function adminResetUserPassword(userId: string, newPassword?: string) {
   await requireAdminAuth();
-  if (!newPassword || newPassword.trim().length < 4) {
-    throw new Error('Password must be at least 4 characters long.');
+  if (!newPassword) {
+    throw new Error('Password is required.');
   }
+  validatePasswordStrength(newPassword.trim(), 12);
 
   const hashedPassword = await bcrypt.hash(newPassword.trim(), 12);
   await prisma.user.update({
@@ -990,9 +1040,18 @@ export async function adminCreateUser(data: {
   status?: string;
 }) {
   await requireAdminAuth();
+  if (data.role && !['USER', 'RECEPTIONIST', 'ADMIN'].includes(data.role)) {
+    throw new Error('Invalid role.');
+  }
+  if (data.password) {
+    validatePasswordStrength(data.password, data.role === 'USER' ? 8 : 12);
+  }
   const cleanUsername = data.username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
   if (!cleanUsername || cleanUsername.length < 3) {
     throw new Error('Username must be at least 3 alphanumeric characters.');
+  }
+  if (/^\d+$/.test(cleanUsername) || cleanUsername.includes('@')) {
+    throw new Error('Gamer Tag cannot be all digits or contain @.');
   }
 
   const existing = await prisma.user.findFirst({
@@ -1013,7 +1072,7 @@ export async function adminCreateUser(data: {
     data: {
       username: cleanUsername,
       fullName: data.fullName.trim(),
-      phone: data.phone?.trim() || null,
+      phone: data.phone ? normalizePhone(data.phone) || null : null,
       email: data.email?.trim() || null,
       password: hashedPassword,
       role: data.role || 'USER',
@@ -1056,69 +1115,109 @@ export async function createBooking(
   durationHours: number,
   guest: { name: string; phone: string; userId?: string }
 ) {
+  const session = await getServerSession(authOptions);
+  const signedInUserId = session?.user?.id;
+  const userId = signedInUserId || undefined;
   const endTime = new Date(startTime.getTime() + durationHours * 60 * 60 * 1000);
   const now = new Date();
 
   if (!guest.name?.trim()) return { error: 'Your name is required to make a booking.' };
   if (!guest.phone?.trim()) return { error: 'A phone number is required to make a booking.' };
-
+  if (!Number.isFinite(durationHours) || durationHours < 0.5 || durationHours > 6) {
+    return { error: 'Booking duration must be between 30 minutes and 6 hours.' };
+  }
   if (startTime < now) {
     return { error: 'Cannot book a time slot in the past.' };
   }
+  if (startTime.getTime() > now.getTime() + 30 * 24 * 60 * 60 * 1000) {
+    return { error: 'Bookings may only be made up to 30 days ahead.' };
+  }
+  if (
+    startTime.getHours() < 10 ||
+    endTime.getHours() > 22 ||
+    (endTime.getHours() === 22 && endTime.getMinutes() > 0)
+  ) {
+    return { error: 'Bookings must be within lounge opening hours (10:00 AM to 10:00 PM).' };
+  }
 
-  return await prisma.$transaction(async (tx) => {
-    // 1. Check for double bookings inside transaction
-    const conflictingBooking = await tx.booking.findFirst({
-      where: {
-        consoleId,
-        status: { in: ['CONFIRMED', 'PENDING'] },
-        OR: [
-          { startTime: { lt: endTime }, endTime: { gt: startTime } }
-        ]
+  const consoleRecord = await prisma.console.findUnique({ where: { id: consoleId }, select: { id: true } });
+  if (!consoleRecord) return { error: 'Invalid console selected.' };
+
+  const normalizedPhone = guest.phone.replace(/[^\d]/g, '');
+  if (normalizedPhone.length < 7) return { error: 'A valid phone number is required.' };
+
+  const pendingCount = await prisma.booking.count({
+    where: { guestPhone: normalizedPhone, status: 'PENDING' },
+  });
+  if (pendingCount >= 3) return { error: 'A maximum of 3 pending bookings is allowed per phone number.' };
+
+  try {
+    const booking = await prisma.$transaction(async (tx) => {
+      const conflictingBooking = await tx.booking.findFirst({
+        where: {
+          consoleId,
+          status: { in: ['CONFIRMED', 'PENDING'] },
+          OR: [{ startTime: { lt: endTime }, endTime: { gt: startTime } }],
+        },
+      });
+      if (conflictingBooking) {
+        return null;
       }
+
+      const conflictingSession = await tx.gameSession.findFirst({
+        where: {
+          consoleId,
+          status: 'ACTIVE',
+          startTime: { lt: endTime },
+          endTime: { gt: startTime },
+        },
+      });
+      if (conflictingSession) {
+        throw new Error('Console is occupied by an active walk-in session during this time.');
+      }
+
+      return tx.booking.create({
+        data: {
+          userId,
+          consoleId,
+          startTime,
+          endTime,
+          status: 'PENDING',
+          guestName: guest.name.trim(),
+          guestPhone: normalizedPhone,
+        },
+        include: { console: true },
+      });
     });
 
-    if (conflictingBooking) {
-      return { error: 'Console is already booked for this time slot.' };
-    }
-
-    // 2. Check for conflicting active walk-in game sessions
-    const conflictingSession = await tx.gameSession.findFirst({
-      where: {
-        consoleId,
-        status: 'ACTIVE',
-        startTime: { lt: endTime },
-        endTime: { gt: startTime }
-      }
-    });
-
-    if (conflictingSession) {
-      return { error: 'Console is occupied by an active walk-in session during this time.' };
-    }
-
-    const booking = await tx.booking.create({
-      data: {
-        userId: guest.userId || undefined,
-        consoleId,
-        startTime,
-        endTime,
-        status: 'PENDING',
-        guestName: guest.name.trim(),
-        guestPhone: guest.phone.trim(),
-      },
-      include: {
-        console: true
-      }
-    });
-
+    if (!booking) return { error: 'Console is already booked for this time slot.' };
     revalidatePath('/reception');
     revalidatePath('/book');
     return { success: true, booking };
-  });
+  } catch (error: unknown) {
+    if (typeof error === 'object' && error !== null && 'code' in error) {
+      const code = (error as { code?: string }).code;
+      if (code === 'P2002' || code === '23P01') {
+        return { error: 'Console is already booked for this time slot.' };
+      }
+    }
+    throw error;
+  }
 }
 
 
 export async function getBookedSlots(consoleId: string, date: string) {
+  const now = new Date();
+  await prisma.booking.updateMany({
+    where: {
+      status: 'PENDING',
+      OR: [
+        { createdAt: { lt: new Date(now.getTime() - 30 * 60 * 1000) } },
+        { startTime: { lt: now } },
+      ],
+    },
+    data: { status: 'CANCELLED' },
+  });
   // Date formatted as YYYY-MM-DD
   const [year, month, day] = date.split('-').map(Number);
   // Full 24-hour window spanning UTC and local day
@@ -1714,7 +1813,7 @@ export async function removeWaitlistEntry(id: string) {
 // ========================
 
 export async function processPosCheckout(
-  orderItems: { name: string; price: number; type: string }[],
+  orderItems: { name: string; price: number; type: string; quantity?: number; id?: string }[],
   totalAmount: number,
   paymentMethod: string,
   sessionItems: {
@@ -1820,11 +1919,61 @@ export async function processPosCheckout(
         await cleanupPromise;
       }
 
-      // 3. Points Redemption Calculation (Restricted STRICTLY to Game Time items)
-      const calculatedSum = orderItems.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
-      const gameTimeTotal = orderItems
+      // 3. Reprice all items on the server; never trust client prices or quantities.
+      const snackIds = orderItems
+        .filter((item) => item.type === 'snack')
+        .map((item) => item.id)
+        .filter((id): id is string => Boolean(id));
+      const snacksById = snackIds.length > 0
+        ? await tx.snack.findMany({ where: { id: { in: snackIds } } })
+        : [];
+
+      const baseRate = await getBaseHourlyRate();
+      const extraControllerRate = await getExtraControllerRate();
+      const consoleIds = [...new Set(sessionItems.map((item) => item.consoleId))];
+      const consoles = await tx.console.findMany({ where: { id: { in: consoleIds } } });
+      const consoleMap = new Map(consoles.map((console) => [console.id, console]));
+
+      let sessionIndex = 0;
+      const serverOrderItems = await Promise.all(orderItems.map(async (item) => {
+        if (item.type === 'snack') {
+          const quantity = Math.floor(item.quantity || 1);
+          if (quantity <= 0) throw new Error('Snack quantity must be positive.');
+          if (!item.id) throw new Error('Unknown snack item.');
+          const snack = snacksById.find((candidate) => candidate.id === item.id);
+          if (!snack) throw new Error('Unknown snack item.');
+          return { ...item, name: snack.name, price: Math.round(snack.price * 100) / 100, quantity };
+        }
+
+        if (item.type === 'session') {
+          const sessionItem = sessionItems[sessionIndex++];
+          if (!sessionItem) throw new Error('Unknown session item.');
+          const console = consoleMap.get(sessionItem.consoleId);
+          if (!console) throw new Error('Unknown console item.');
+          const hourlyRate = console.hourlyRate ?? baseRate;
+          const sessionPrice = (
+            hourlyRate * (sessionItem.durationSeconds / 3600) +
+            extraControllerRate * (sessionItem.extraControllers || 0)
+          );
+          return {
+            ...item,
+            name: item.name,
+            price: Math.round(sessionPrice * 100) / 100,
+            quantity: 1,
+          };
+        }
+
+        throw new Error(`Unknown order item type: ${item.type}`);
+      }));
+
+      const calculatedSum = serverOrderItems.reduce(
+        (sum, item) => sum + (item.price * (item.quantity || 1)),
+        0
+      );
+      const roundedCalculatedSum = Math.round(calculatedSum * 100) / 100;
+      const gameTimeTotal = serverOrderItems
         .filter(item => item.type === 'session')
-        .reduce((sum, item) => sum + (Number(item.price) || 0), 0);
+        .reduce((sum, item) => sum + (Number(item.price) * (item.quantity || 1)), 0);
 
       let actualPointsRedeemed = 0;
       let discountAmount = 0;
@@ -1842,7 +1991,7 @@ export async function processPosCheckout(
         discountAmount = actualPointsRedeemed; // 1 XP = 1 PKR
       }
 
-      const finalCashTotal = Math.max(0, calculatedSum - discountAmount);
+      const finalCashTotal = Math.max(0, roundedCalculatedSum - discountAmount);
 
       // Deduct redeemed points from customer account
       if (actualPointsRedeemed > 0 && userId) {
@@ -1874,18 +2023,18 @@ export async function processPosCheckout(
         data: {
           userId: userId || null,
           totalAmount: finalCashTotal,
-          subtotalAmount: calculatedSum,
+          subtotalAmount: roundedCalculatedSum,
           discountAmount,
           pointsRedeemed: actualPointsRedeemed,
           pointsEarned,
           paymentMethod,
           status: 'COMPLETED',
           items: {
-            create: orderItems.map(item => ({
+            create: serverOrderItems.map(item => ({
               name: item.name,
               price: item.price,
               type: item.type,
-              quantity: 1
+              quantity: item.quantity || 1
             }))
           }
         }

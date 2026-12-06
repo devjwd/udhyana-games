@@ -2371,8 +2371,9 @@ export default function BackendAdmin() {
                     className={styles.input}
                     value={addStaffForm.password}
                     onChange={e => setAddStaffForm({ ...addStaffForm, password: e.target.value })}
-                    placeholder="Minimum 4 characters"
+                    placeholder="Minimum 12 characters"
                     required
+                    minLength={12}
                   />
                 </div>
                 <div className={styles.field}>
@@ -2793,7 +2794,8 @@ export default function BackendAdmin() {
                     className={styles.input}
                     value={addCustomerForm.password}
                     onChange={e => setAddCustomerForm({ ...addCustomerForm, password: e.target.value })}
-                    placeholder="Optional or 4-digit PIN"
+                    placeholder="Optional: minimum 8 characters"
+                    minLength={addCustomerForm.password ? 8 : undefined}
                   />
                 </div>
                 <div className={styles.field}>
@@ -3947,7 +3949,8 @@ export default function BackendAdmin() {
                   className={styles.input}
                   value={newPasswordInput}
                   onChange={e => setNewPasswordInput(e.target.value)}
-                  placeholder="Minimum 4 characters"
+                  placeholder="Minimum 12 characters"
+                  minLength={12}
                   required
                   autoFocus
                 />

@@ -17,6 +17,30 @@ export interface StationTvConfig {
 const CONFIG_PATH = path.join(process.cwd(), 'local_database', 'tv_config.json');
 const LG_KEYS_PATH = path.join(process.cwd(), 'local_database', 'lg_tv_keys.json');
 
+function isPrivateIpv4(ip: string): boolean {
+  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) return false;
+  const octets = ip.split('.').map(Number);
+  if (octets.some((octet) => octet > 255)) return false;
+  const [a, b] = octets;
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function isValidMac(mac: string): boolean {
+  return /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac);
+}
+
+function validateTvConfig(config: StationTvConfig): void {
+  if (!config.stationId?.trim()) throw new Error('TV stationId is required.');
+  if (config.tvBrand !== 'LG' && config.tvBrand !== 'SONY') throw new Error('Invalid TV brand.');
+  if (!isPrivateIpv4(config.ip)) throw new Error('TV IP must be a private IPv4 address.');
+  if (!isValidMac(config.mac)) throw new Error('TV MAC address is invalid.');
+  if (!/^([A-Za-z0-9]+_?[A-Za-z0-9]*|[1-4])$/.test(config.hdmiInput)) throw new Error('Invalid HDMI input.');
+}
+
 export function getTvConfigs(): StationTvConfig[] {
   try {
     if (!fs.existsSync(CONFIG_PATH)) {
@@ -32,7 +56,12 @@ export function getTvConfigs(): StationTvConfig[] {
 
 export function saveTvConfigs(configs: StationTvConfig[]): boolean {
   try {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(configs, null, 2), 'utf-8');
+    if (process.env.VERCEL) throw new Error('TV configuration storage is unavailable on Vercel.');
+    configs.forEach(validateTvConfig);
+    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+    const tempPath = `${CONFIG_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tempPath, JSON.stringify(configs, null, 2), 'utf-8');
+    fs.renameSync(tempPath, CONFIG_PATH);
     return true;
   } catch (err) {
     console.error('Failed to write tv_config.json:', err);

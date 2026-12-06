@@ -11,7 +11,6 @@ console.log('🔌 Connecting to PostgreSQL:', connStr.replace(/:[^:@]+@/, ':****
 
 const pool = new Pool({
   connectionString: connStr,
-  ssl: { rejectUnauthorized: false }
 });
 
 async function run() {

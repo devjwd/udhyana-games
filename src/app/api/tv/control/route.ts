@@ -5,14 +5,23 @@ import {
   triggerTvAction,
   StationTvConfig
 } from '@/lib/tvController';
+import { requireStaff } from '@/lib/apiAuth';
+import prisma from '@/lib/prisma';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    if (!(await requireStaff(req))) {
+      return NextResponse.json({ success: false, error: 'Unauthorized staff access.' }, { status: 401 });
+    }
     const configs = getTvConfigs();
-    return NextResponse.json({ success: true, configs });
+    const sanitized = configs.map(({ psk: _psk, ...config }) => ({
+      ...config,
+      hasPsk: Boolean(_psk),
+    }));
+    return NextResponse.json({ success: true, configs: sanitized });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ success: false, error: errorMsg }, { status: 500 });
@@ -21,16 +30,34 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!(await requireStaff(req))) {
+      return NextResponse.json({ success: false, error: 'Unauthorized staff access.' }, { status: 401 });
+    }
     const body = await req.json();
 
     // If updating configuration
     if ((body.updateConfigs || body.action === 'save_configs') && Array.isArray(body.configs)) {
-      const saved = saveTvConfigs(body.configs as StationTvConfig[]);
-      return NextResponse.json({ success: saved, message: 'TV configurations saved successfully.', configs: getTvConfigs() });
+      const configs = body.configs as StationTvConfig[];
+      const stationIds = [...new Set(configs.map((config) => config.stationId))];
+      const consoles = await prisma.console.findMany({
+        where: { id: { in: stationIds } },
+        select: { id: true },
+      });
+      const existingIds = new Set(consoles.map((console) => console.id));
+      if (stationIds.some((stationId) => !existingIds.has(stationId))) {
+        return NextResponse.json({ success: false, message: 'Unknown stationId in TV configuration.' }, { status: 400 });
+      }
+      const saved = saveTvConfigs(configs);
+      const sanitized = getTvConfigs().map(({ psk: _psk, ...config }) => ({ ...config, hasPsk: Boolean(_psk) }));
+      return NextResponse.json({ success: saved, message: 'TV configurations saved successfully.', configs: sanitized });
     }
 
     // If updating a single station's TV configuration
     if (body.action === 'save_station_tv' && body.stationId) {
+      const console = await prisma.console.findUnique({ where: { id: String(body.stationId) }, select: { id: true } });
+      if (!console) {
+        return NextResponse.json({ success: false, message: 'Unknown stationId.' }, { status: 400 });
+      }
       const current = getTvConfigs();
       let matched = false;
       const updated = current.map((tv) => {
@@ -64,10 +91,11 @@ export async function POST(req: NextRequest) {
       }
 
       const saved = saveTvConfigs(updated);
+      const sanitized = getTvConfigs().map(({ psk: _psk, ...config }) => ({ ...config, hasPsk: Boolean(_psk) }));
       return NextResponse.json({
         success: saved,
         message: `Network settings saved for Station "${body.stationId}".`,
-        configs: getTvConfigs()
+        configs: sanitized
       });
     }
 

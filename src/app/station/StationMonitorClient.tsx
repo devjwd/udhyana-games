@@ -248,7 +248,10 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
   const fetchStationStatus = useCallback(async () => {
     try {
       const res = await fetch(`/api/station-display?stationId=${encodeURIComponent(stationId)}`, {
-        cache: 'no-store'
+        cache: 'no-store',
+        headers: {
+          'x-pod-token': localStorage.getItem('udhyana_pod_token') || ''
+        }
       });
       if (!res.ok) throw new Error('Network error');
       const data: StationApiResponse = await res.json();
@@ -332,15 +335,6 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
 
   const handleCloseVideo = useCallback(async () => {
     setRemoteVideo(null);
-    try {
-      await fetch('/api/station-display', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stationId, action: 'STOP_VIDEO' })
-      });
-    } catch (err) {
-      console.warn('Failed stopping remote video:', err);
-    }
   }, [stationId]);
 
   // Polling interval

@@ -51,9 +51,12 @@ async function resetAndSeedFresh() {
   console.log('   ✓ Reset Admin accounts playtime/loyalty/sessions counters');
 
   // Ensure primary admin accounts exist
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@udhyanagames.com';
-  const defaultAdminPass = process.env.ADMIN_INITIAL_PASSWORD || 'Admin#Initial2026';
-  const hashedAdminPass = await bcrypt.hash(defaultAdminPass, 12);
+  const adminEmail = process.env.ADMIN_EMAIL;
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminEmail || !adminPassword || adminPassword.length < 12) {
+    throw new Error('ADMIN_EMAIL and a 12-character ADMIN_PASSWORD are required.');
+  }
+  const hashedAdminPass = await bcrypt.hash(adminPassword, 12);
 
   const existingMainAdmin = await prisma.user.findFirst({
     where: {

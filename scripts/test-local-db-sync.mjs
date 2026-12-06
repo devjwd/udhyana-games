@@ -37,7 +37,7 @@ async function main() {
   // 3. Test Cloud Sync & Flushing
   console.log('\n3. Testing Direct Cloud Sync to Supabase...');
   const connStr = process.env.DIRECT_URL || process.env.DATABASE_URL;
-  const pool = new Pool({ connectionString: connStr, ssl: { rejectUnauthorized: false } });
+  const pool = new Pool({ connectionString: connStr });
 
   try {
     const checkRes = await pool.query('SELECT count(*) FROM "Console"');

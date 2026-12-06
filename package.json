@@ -1,5 +1,5 @@
 {
-  "name": "website",
+  "name": "udhyana-games",
   "version": "0.1.0",
   "private": true,
   "main": "electron/main.js",
@@ -8,6 +8,7 @@
     "build": "npx prisma generate --schema=./src/backend/schema.prisma && next build",
     "start": "next start -H 0.0.0.0",
     "lint": "eslint",
+    "test": "vitest run",
     "desktop:dev": "electron .",
     "package:exe": "electron-builder --win",
     "sync:offline": "node scripts/sync-offline-data.mjs",
@@ -54,6 +55,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.0",
     "prisma": "^7.9.1",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.4"
   }
 }
