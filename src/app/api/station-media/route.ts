@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
 import path from 'node:path';
+import { requireStaff } from '@/lib/apiAuth';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -43,7 +44,10 @@ function getMediaFiles(dirPath: string, publicPrefix: string, extensions: string
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!(await requireStaff(req))) {
+    return NextResponse.json({ success: false, error: 'Unauthorized staff access.' }, { status: 401 });
+  }
   const publicDir = path.join(process.cwd(), 'public');
   const videosDir = path.join(publicDir, 'videos');
   const imagesDir = path.join(publicDir, 'images');

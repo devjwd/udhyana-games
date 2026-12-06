@@ -120,3 +120,19 @@ Run these scripts from the repository root:
 - `npm run db:test`: Test raw PostgreSQL connection pool latency and queries
 - `npm run icons:generate`: Re-render all application icons from `public/favicon.svg`
 - `npm run lint`: Run ESLint checks across all TypeScript and JavaScript files
+
+## Deployment
+
+The recommended deployment model is:
+
+- The lounge PC runs the Next.js application, reception/POS, pod and TV integrations, and local JSON/IndexedDB offline queue.
+- Supabase/PostgreSQL remains the cloud source of truth.
+- Vercel may serve public storefront and booking surfaces only; filesystem-backed terminal, TV, and pod features must run on the lounge PC.
+- A single lounge-server process should own the in-memory station state. Scale-out deployments should move this state to PostgreSQL or Redis.
+
+## Security
+
+- Never commit `.env`, TV credentials, customer exports, APK binaries, server-IP files, or local database JSON.
+- Copy `.env.example` to `.env` and provide unique `NEXTAUTH_SECRET`, `TERMINAL_SECRET`, and `POD_TOKEN` values.
+- Provision TV, terminal, and pod credentials separately for each deployment.
+- Report vulnerabilities according to [SECURITY.md](./SECURITY.md).

@@ -33,7 +33,10 @@ export function useStaffCall({ stationId, stationName }: UseStaffCallProps) {
     try {
       await fetch('/api/station-display', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-pod-token': localStorage.getItem('udhyana_pod_token') || ''
+        },
         body: JSON.stringify({
           stationId,
           stationName,

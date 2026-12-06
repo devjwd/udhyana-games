@@ -68,8 +68,8 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
       setError('Gamer Tag must be at least 3 characters.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
 
@@ -195,7 +195,7 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
               onChange={e => setPassword(e.target.value)}
               required
               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              minLength={mode === 'signup' ? 6 : undefined}
+              minLength={mode === 'signup' ? 8 : undefined}
             />
           </div>
 

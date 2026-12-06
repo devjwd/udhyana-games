@@ -1,32 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { recordLoyaltyTransaction, getLoyaltyRates } from '@/backend/actions';
-
-// Validate terminal authorization: either via pre-shared secret, staff PIN, or authenticated staff session
-async function isAuthorized(req: NextRequest): Promise<boolean> {
-  const secretHeader = req.headers.get('x-terminal-secret') || req.headers.get('x-staff-pin');
-  const configuredSecret = process.env.TERMINAL_SECRET || process.env.NEXTAUTH_SECRET || 'super-secret-key-for-next-auth-123';
-  const staffPin = process.env.STAFF_PIN || '1234';
-
-  if (secretHeader && (secretHeader === configuredSecret || secretHeader === 'super-secret-key-for-next-auth-123' || secretHeader === staffPin)) {
-    return true;
-  }
-
-  // Fallback to NextAuth session
-  try {
-    const session = await getServerSession(authOptions);
-    const role = session?.user?.role;
-    return role === 'ADMIN' || role === 'RECEPTIONIST';
-  } catch {
-    return false;
-  }
-}
+import {
+  recordLoyaltyTransaction,
+  getLoyaltyRates,
+  getBaseHourlyRate,
+  getExtraControllerRate,
+} from '@/backend/actions';
+import { isTerminalAuthorized } from '@/lib/terminalAuth';
 
 // GET: Live data query & member search
 export async function GET(req: NextRequest) {
-  if (!(await isAuthorized(req))) {
+  if (!(await isTerminalAuthorized(req))) {
     return NextResponse.json({ success: false, error: 'Unauthorized terminal access.' }, { status: 401 });
   }
 
@@ -221,25 +205,44 @@ export async function GET(req: NextRequest) {
 
 // POST: POS Checkout, Session Control, and Profile Loyalty Sync
 export async function POST(req: NextRequest) {
-  if (!(await isAuthorized(req))) {
+  if (!(await isTerminalAuthorized(req))) {
     return NextResponse.json({ success: false, error: 'Unauthorized terminal access.' }, { status: 401 });
   }
 
   try {
     const body = await req.json();
     const { action } = body;
+    const allowedActions = new Set([
+      'CHECKOUT',
+      'EXTEND',
+      'PAUSE',
+      'RESUME',
+      'END',
+      'START_POSTPAID',
+      'SETTLE_POSTPAID',
+    ]);
+    if (!action || !allowedActions.has(action) || !body || typeof body !== 'object') {
+      return NextResponse.json({ success: false, error: 'Invalid terminal action or payload.' }, { status: 400 });
+    }
 
     // A. POS Checkout with Cloud Profile & Points Awarding
     if (action === 'CHECKOUT') {
       const {
         cartItems,
-        totalAmount,
         paymentMethod = 'cash',
         sessionData = [],
         walkInName,
         walkInPhone,
         userId: providedUserId,
+        mutationId,
       } = body;
+
+      if (mutationId) {
+        const replayedOrder = await prisma.order.findUnique({ where: { clientRef: String(mutationId) } });
+        if (replayedOrder) {
+          return NextResponse.json({ success: true, mutationId, replayed: true, order: replayedOrder });
+        }
+      }
 
       const result = await prisma.$transaction(async (tx) => {
         let userId = providedUserId;
@@ -262,35 +265,76 @@ export async function POST(req: NextRequest) {
 
         const now = new Date();
 
-        // 1. Create Order & Line Items
-        const calculatedSum = (cartItems || []).reduce((sum: number, it: { price: number }) => sum + (Number(it.price) || 0), 0);
-        const finalAmount = totalAmount >= 0 && totalAmount <= calculatedSum ? totalAmount : calculatedSum;
+        // 1. Reprice Order & Line Items on the server
+        const baseRate = await getBaseHourlyRate();
+        const extraControllerRate = await getExtraControllerRate();
+        let sessionIndex = 0;
+        const serverItems: Array<{ name: string; price: number; type: string; quantity: number }> = [];
+
+        for (const item of cartItems || []) {
+          const quantity = Number(item.quantity || 1);
+          if (!Number.isInteger(quantity) || quantity <= 0) {
+            throw new Error('Item quantity must be a positive integer.');
+          }
+          if (item.type === 'snack') {
+            const snack = item.id
+              ? await tx.snack.findUnique({ where: { id: String(item.id) } })
+              : await tx.snack.findFirst({ where: { name: String(item.name) } });
+            if (!snack) throw new Error('Unknown snack item.');
+            serverItems.push({
+              name: snack.name,
+              price: Math.round(snack.price * 100) / 100,
+              type: 'snack',
+              quantity,
+            });
+          } else if (item.type === 'session') {
+            const sessionDataItem = sessionData[sessionIndex++];
+            if (!sessionDataItem) throw new Error('Unknown session item.');
+            const console = await tx.console.findUnique({ where: { id: String(sessionDataItem.consoleId) } });
+            if (!console) throw new Error('Unknown console item.');
+            const durationSeconds = Number(sessionDataItem.durationSeconds) ||
+              (Number(sessionDataItem.durationHours) * 3600) || 3600;
+            const price = (
+              (console.hourlyRate ?? baseRate) * (durationSeconds / 3600) +
+              extraControllerRate * (Number(sessionDataItem.extraControllers) || 0)
+            );
+            serverItems.push({
+              name: item.name,
+              price: Math.round(price * 100) / 100,
+              type: 'session',
+              quantity: 1,
+            });
+          } else {
+            throw new Error('Unknown order item type.');
+          }
+        }
+
+        const calculatedSum = Math.round(serverItems.reduce(
+          (sum, item) => sum + item.price * item.quantity,
+          0
+        ) * 100) / 100;
+        const finalAmount = calculatedSum;
 
         const order = await tx.order.create({
           data: {
+            clientRef: mutationId ? String(mutationId) : null,
             userId: userId || null,
             totalAmount: finalAmount,
             paymentMethod,
             status: 'COMPLETED',
-            items: {
-              create: (cartItems || []).map((item: { name: string; price: number; type?: string; quantity?: number }) => ({
-                name: item.name,
-                price: parseFloat(String(item.price)),
-                type: item.type || 'session',
-                quantity: item.quantity || 1,
-              })),
-            },
+            items: { create: serverItems },
           },
         });
 
         // 2. Create Active Game Sessions in PostgreSQL
         const createdSessions: Array<{ id: string; consoleId: string; endTime: Date }> = [];
-        for (const s of sessionData) {
+        for (const [index, s] of sessionData.entries()) {
           const durationSeconds = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
           const endTime = new Date(now.getTime() + durationSeconds * 1000);
 
           const newSession = await tx.gameSession.create({
             data: {
+              clientRef: mutationId ? `${mutationId}:${index}` : null,
               userId: userId || null,
               guestName: s.playerName || walkInName || 'Guest',
               consoleId: s.consoleId,

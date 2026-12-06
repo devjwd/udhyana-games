@@ -408,7 +408,13 @@ export default function ReceptionPortal() {
         userId: item.userId
       }));
 
-    const orderItems = cart.map(item => ({ name: item.name, price: item.price, type: item.type }));
+    const orderItems = cart.map(item => ({
+      name: item.name,
+      price: item.price,
+      type: item.type,
+      id: item.id,
+      quantity: 1
+    }));
 
     const walkInGuest = cart.find(item => !item.userId);
     const walkInName = walkInGuest ? walkInGuest.name.replace(/^\[Waitlist\]\s*/, '').split(' - ')[0] : undefined;

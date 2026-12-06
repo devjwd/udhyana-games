@@ -6,6 +6,22 @@ const LOCAL_DB_DIR = path.join(process.cwd(), 'local_database');
 const TERMINAL_STATE_PATH = path.join(LOCAL_DB_DIR, 'terminal_state.json');
 const OFFLINE_QUEUE_PATH = path.join(LOCAL_DB_DIR, 'offline_sync_queue.json');
 const LOCAL_MIRROR_PATH = path.join(LOCAL_DB_DIR, 'udhyana_local.json');
+let localDbWriteQueue: Promise<void> = Promise.resolve();
+
+function persistJsonAtomic(filePath: string, data: unknown): boolean {
+  if (process.env.VERCEL) {
+    console.error('[LocalDB] Filesystem persistence is unavailable on Vercel.');
+    return false;
+  }
+  const write = () => {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tempPath, filePath);
+  };
+  localDbWriteQueue = localDbWriteQueue.then(write, write);
+  return true;
+}
 
 // Ensure local directory and files exist
 function ensureFilesExist() {
@@ -13,17 +29,17 @@ function ensureFilesExist() {
     fs.mkdirSync(LOCAL_DB_DIR, { recursive: true });
   }
   if (!fs.existsSync(OFFLINE_QUEUE_PATH)) {
-    fs.writeFileSync(OFFLINE_QUEUE_PATH, JSON.stringify([], null, 2), 'utf-8');
+    persistJsonAtomic(OFFLINE_QUEUE_PATH, []);
   }
   if (!fs.existsSync(TERMINAL_STATE_PATH)) {
-    fs.writeFileSync(TERMINAL_STATE_PATH, JSON.stringify({
+    persistJsonAtomic(TERMINAL_STATE_PATH, {
       lastSyncedAt: null,
       consoles: [],
       snacks: [],
       activeSessions: {},
       waitlist: [],
       pricing: { baseRate: 300, extraControllerRate: 100 }
-    }, null, 2), 'utf-8');
+    });
   }
 }
 
@@ -50,8 +66,7 @@ export function getLocalTerminalState(): Record<string, unknown> | null {
 export function saveLocalTerminalState(data: Record<string, unknown>): boolean {
   ensureFilesExist();
   try {
-    fs.writeFileSync(TERMINAL_STATE_PATH, JSON.stringify(data, null, 2), 'utf-8');
-    return true;
+    return persistJsonAtomic(TERMINAL_STATE_PATH, data);
   } catch (err) {
     console.error('[LocalDB] Failed to save terminal_state.json:', err);
     return false;
@@ -82,7 +97,7 @@ export function enqueueOfflineAction(type: OfflineAction['type'], payload: Recor
   };
 
   queue.push(action);
-  fs.writeFileSync(OFFLINE_QUEUE_PATH, JSON.stringify(queue, null, 2), 'utf-8');
+  persistJsonAtomic(OFFLINE_QUEUE_PATH, queue);
   console.log(`[LocalDB] Enqueued offline action: ${type} (${action.id})`);
   return action;
 }
@@ -194,7 +209,7 @@ export async function drainOfflineQueue(): Promise<{ processed: number; errors: 
     }
   }
 
-  fs.writeFileSync(OFFLINE_QUEUE_PATH, JSON.stringify(remainingQueue, null, 2), 'utf-8');
+  persistJsonAtomic(OFFLINE_QUEUE_PATH, remainingQueue);
   console.log(`[LocalDB] Sync complete: ${processed} synced, ${errors} remaining in queue.`);
   return { processed, errors };
 }
@@ -276,7 +291,7 @@ export async function syncLocalWithCloud(): Promise<{
 
     // Save to local files
     saveLocalTerminalState(syncedSnapshot);
-    fs.writeFileSync(LOCAL_MIRROR_PATH, JSON.stringify(syncedSnapshot, null, 2), 'utf-8');
+    persistJsonAtomic(LOCAL_MIRROR_PATH, syncedSnapshot);
 
     return {
       success: true,

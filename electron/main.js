@@ -60,6 +60,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       spellcheck: false,
     },
     show: false,
@@ -179,7 +180,15 @@ ipcMain.handle('open-tv-screen', async () => {
 async function callTerminalApi(endpoint, options = {}) {
   const config = loadConfig();
   const baseUrl = config.apiBaseUrl || 'http://localhost:3000';
-  const secret = config.terminalSecret || process.env.TERMINAL_SECRET || process.env.NEXTAUTH_SECRET || '';
+  const secretPath = path.join(app.getPath('userData'), 'terminal-secret.txt');
+  let secret = '';
+  try {
+    if (fs.existsSync(secretPath)) {
+      secret = fs.readFileSync(secretPath, 'utf8').trim();
+    }
+  } catch (err) {
+    console.warn('[Terminal] Failed to read terminal secret:', err.message);
+  }
   const url = `${baseUrl}${endpoint}`;
 
   const res = await fetch(url, {
@@ -211,7 +220,6 @@ function getDirectDbPool() {
     const { Pool } = require('pg');
     pgPool = new Pool({
       connectionString: dbUrl,
-      ssl: { rejectUnauthorized: false },
       connectionTimeoutMillis: 5000,
     });
     return pgPool;

@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { recordLoyaltyTransaction, getLoyaltyRates } from '@/backend/actions';
+import {
+  recordLoyaltyTransaction,
+  getLoyaltyRates,
+  getBaseHourlyRate,
+  getExtraControllerRate,
+} from '@/backend/actions';
 
 export async function GET() {
   try {
@@ -95,10 +100,17 @@ export async function POST(req: NextRequest) {
     switch (action) {
       case 'START_SESSION': {
         const { consoleId, userId, guestName, startTime, endTime, totalAmount, paymentMethod, orderItems, billingType, extraControllers } = payload;
-        
+
+        if (mutationId) {
+          const replayedSession = await prisma.gameSession.findUnique({ where: { clientRef: mutationId } });
+          if (replayedSession) {
+            return NextResponse.json({ success: true, mutationId, session: replayedSession, replayed: true });
+          }
+        }
         // Upsert/create session
         const newSession = await prisma.gameSession.create({
           data: {
+            clientRef: mutationId || null,
             consoleId,
             userId: userId || null,
             guestName: guestName || null,
@@ -115,6 +127,7 @@ export async function POST(req: NextRequest) {
         if (totalAmount && totalAmount > 0) {
           createdOrder = await prisma.order.create({
             data: {
+              clientRef: mutationId ? `${mutationId}:order` : null,
               userId: userId || null,
               totalAmount: parseFloat(totalAmount),
               paymentMethod: paymentMethod || 'cash',
@@ -317,20 +330,62 @@ export async function POST(req: NextRequest) {
 
       case 'CREATE_ORDER': {
         const { userId, totalAmount, paymentMethod, items } = payload;
+        if (mutationId) {
+          const replayedOrder = await prisma.order.findUnique({ where: { clientRef: mutationId } });
+          if (replayedOrder) {
+            return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+          }
+        }
+
+        const serverItems: Array<{ name: string; price: number; quantity: number; type: string }> = [];
+        for (const item of items || []) {
+          const quantity = Number(item.quantity || 1);
+          if (!Number.isInteger(quantity) || quantity <= 0) {
+            return NextResponse.json({ success: false, error: 'Invalid item quantity.' }, { status: 400 });
+          }
+          if (item.type === 'snack') {
+            const snack = item.id
+              ? await prisma.snack.findUnique({ where: { id: String(item.id) } })
+              : await prisma.snack.findFirst({ where: { name: String(item.name) } });
+            if (!snack) {
+              return NextResponse.json({ success: false, error: 'Unknown snack item.' }, { status: 400 });
+            }
+            serverItems.push({
+              name: snack.name,
+              price: Math.round(snack.price * 100) / 100,
+              quantity,
+              type: 'snack',
+            });
+          } else if (item.type === 'session') {
+            const console = await prisma.console.findUnique({ where: { id: String(payload.consoleId || item.consoleId) } });
+            if (!console) {
+              return NextResponse.json({ success: false, error: 'Unknown console item.' }, { status: 400 });
+            }
+            const baseRate = await getBaseHourlyRate();
+            const extraControllerRate = await getExtraControllerRate();
+            const durationSeconds = Number(payload.durationSeconds || item.durationSeconds || 3600);
+            const sessionPrice = (console.hourlyRate ?? baseRate) * (durationSeconds / 3600) +
+              extraControllerRate * Number(item.extraControllers || payload.extraControllers || 0);
+            serverItems.push({
+              name: item.name,
+              price: Math.round(sessionPrice * 100) / 100,
+              quantity: 1,
+              type: 'session',
+            });
+          } else {
+            return NextResponse.json({ success: false, error: 'Unknown order item type.' }, { status: 400 });
+          }
+        }
+
+        const serverTotal = Math.round(serverItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
         const order = await prisma.order.create({
           data: {
             userId: userId || null,
-            totalAmount: parseFloat(totalAmount),
+            clientRef: mutationId || null,
+            totalAmount: serverTotal,
             paymentMethod: paymentMethod || 'cash',
             status: 'COMPLETED',
-            items: {
-              create: (items || []).map((i: { name: string; price: string | number; quantity?: number; type?: string }) => ({
-                name: i.name,
-                price: parseFloat(String(i.price)),
-                quantity: i.quantity || 1,
-                type: i.type || 'snack',
-              })),
-            },
+            items: { create: serverItems },
           },
         });
         return NextResponse.json({ success: true, mutationId, order });
