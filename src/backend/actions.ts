@@ -772,7 +772,7 @@ export async function registerOnlineUser(data: {
     const user = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
         data: {
-          username: username.trim(),
+          username: username.trim().toLowerCase(),
           password: hashedPassword,
           email: email.trim().toLowerCase(),
           phone: normalizedPhone,

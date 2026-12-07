@@ -46,7 +46,14 @@ export const authOptions: NextAuthOptions = {
         } else if (/^\d+$/.test(normalizedPhone)) {
           user = await prisma.user.findUnique({ where: { phone: normalizedPhone } });
         } else {
-          user = await prisma.user.findUnique({ where: { username: normalizedIdentifier } });
+          user = await prisma.user.findFirst({
+            where: {
+              username: {
+                equals: normalizedIdentifier,
+                mode: 'insensitive',
+              },
+            },
+          });
         }
 
         if (!user || !user.password) {
@@ -54,7 +61,10 @@ export const authOptions: NextAuthOptions = {
           return null;
         }
 
-
+        if (user.status !== 'APPROVED') {
+          await recordAuthFailure(throttleKey);
+          return null;
+        }
 
         const isValid = await bcrypt.compare(credentials.password, user.password);
         if (!isValid) {
@@ -84,11 +94,15 @@ export const authOptions: NextAuthOptions = {
         if (Date.now() - checkedAt > 5 * 60 * 1000) {
           const dbUser = await prisma.user.findUnique({
             where: { id: String(token.userId) },
-            select: { role: true, username: true },
+            select: { role: true, username: true, status: true },
           });
           if (dbUser) {
-            token.role = dbUser.role;
+            token.role = dbUser.status === 'APPROVED' ? dbUser.role : 'USER';
             token.username = dbUser.username;
+          } else {
+            token.userId = undefined;
+            token.role = 'USER';
+            token.username = undefined;
           }
           token.roleCheckedAt = Date.now();
         }
@@ -102,6 +116,7 @@ export const authOptions: NextAuthOptions = {
           select: {
             id: true,
             username: true,
+            status: true,
             rank: true,
             sessionsCount: true,
             playtimeHours: true,
@@ -116,12 +131,16 @@ export const authOptions: NextAuthOptions = {
         if (dbUser) {
           session.user.id = dbUser.id;
           session.user.username = dbUser.username;
+          session.user.status = dbUser.status;
           session.user.rank = dbUser.rank;
           session.user.sessionsCount = dbUser.sessionsCount;
           session.user.playtimeHours = dbUser.playtimeHours;
           session.user.loyaltyPoints = dbUser.loyaltyPoints;
           session.user.lifetimeEarnedXP = dbUser.lifetimeEarnedXP;
-          session.user.role = dbUser.role;
+          session.user.role = dbUser.status === 'APPROVED' ? dbUser.role : 'USER';
+        } else {
+          session.user.role = 'USER';
+          session.user.status = 'REJECTED';
         }
       }
       return session;
