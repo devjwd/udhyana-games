@@ -156,9 +156,13 @@ const updatedLocalDb = {
   ...existingLocalDb,
   updatedAt: new Date().toISOString(),
   cloudConnected: true,
-  consoles: STATIONS,
-  snacks: SNACKS,
-  pricing: PRICING,
+  consoles: existingLocalDb.consoles && existingLocalDb.consoles.length > 0
+    ? existingLocalDb.consoles
+    : STATIONS,
+  snacks: existingLocalDb.snacks && existingLocalDb.snacks.length > 0
+    ? existingLocalDb.snacks
+    : SNACKS,
+  pricing: existingLocalDb.pricing || PRICING,
   users: existingLocalDb.users || [],
   sessions: mergedSessions,
   orders: mergedOrders

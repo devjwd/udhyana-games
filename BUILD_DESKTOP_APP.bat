@@ -7,6 +7,24 @@ echo =================================================================
 echo             UDHYANA GAMES - RECEPTION APP UPDATER
 echo =================================================================
 echo.
+where node >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    color 0C
+    echo [ERROR] Node.js is not available on PATH.
+    pause
+    exit /b 1
+)
+
+where npm >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    color 0C
+    echo [ERROR] npm is not available on PATH.
+    pause
+    exit /b 1
+)
+
+cd /d "%~dp0"
+
 echo [1/3] Syncing latest offline stations, games, and pricing...
 node scripts/sync-offline-data.mjs
 if %ERRORLEVEL% NEQ 0 (
@@ -27,13 +45,21 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo.
-echo [3/3] Updating Udhyana Reception.exe in website folder...
+echo [3/3] Preparing the copyable reception folder...
 node scripts/post-build-copy.mjs
+if %ERRORLEVEL% NEQ 0 (
+    color 0C
+    echo [ERROR] Failed to prepare the reception folder!
+    pause
+    exit /b %ERRORLEVEL%
+)
 
 echo.
 echo =================================================================
-echo [SUCCESS] Done! Your app is updated.
-echo Double-click "Udhyana Reception.exe" in this folder anytime!
+echo [SUCCESS] Build complete.
+echo Copy the entire "Udhyana Reception Folder" to the reception PC.
+echo Run "Udhyana Games Reception.exe" from inside that folder.
+echo Reception data and configuration are stored in its "ReceptionData" folder.
 echo =================================================================
 echo.
 pause

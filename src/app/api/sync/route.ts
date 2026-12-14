@@ -180,11 +180,18 @@ export async function POST(req: NextRequest) {
 
       case 'START_POSTPAID_SESSION': {
         const { consoleId, userId, guestName, extraControllers } = payload;
+        if (mutationId) {
+          const replayedSession = await prisma.gameSession.findUnique({ where: { clientRef: mutationId } });
+          if (replayedSession) {
+            return NextResponse.json({ success: true, mutationId, session: replayedSession, replayed: true });
+          }
+        }
         const now = new Date();
         const openEndTime = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
         const newSession = await prisma.gameSession.create({
           data: {
+            clientRef: mutationId || null,
             consoleId,
             userId: userId || null,
             guestName: guestName || null,
@@ -201,6 +208,14 @@ export async function POST(req: NextRequest) {
 
       case 'SETTLE_POSTPAID_SESSION': {
         const { sessionId, totalAmount, paymentMethod, orderItems, pointsToRedeem } = payload;
+        if (mutationId) {
+          const replayedOrder = await prisma.order.findUnique({
+            where: { clientRef: `${mutationId}:order` },
+          });
+          if (replayedOrder) {
+            return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+          }
+        }
         const now = new Date();
 
         const updatedSession = await prisma.gameSession.update({
@@ -214,6 +229,7 @@ export async function POST(req: NextRequest) {
         if (parsedAmount > 0 || (orderItems && orderItems.length > 0)) {
           createdOrder = await prisma.order.create({
             data: {
+              clientRef: mutationId ? `${mutationId}:order` : null,
               userId: updatedSession.userId,
               totalAmount: parsedAmount,
               paymentMethod: paymentMethod || 'cash',
@@ -290,6 +306,14 @@ export async function POST(req: NextRequest) {
 
       case 'EXTEND_SESSION': {
         const { sessionId, newEndTime, additionalAmount, paymentMethod, itemName } = payload;
+        if (mutationId) {
+          const replayedOrder = await prisma.order.findUnique({
+            where: { clientRef: `${mutationId}:order` },
+          });
+          if (replayedOrder) {
+            return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+          }
+        }
         const updatedSession = await prisma.gameSession.update({
           where: { id: sessionId },
           data: { endTime: new Date(newEndTime) },
@@ -298,6 +322,7 @@ export async function POST(req: NextRequest) {
         if (additionalAmount && additionalAmount > 0) {
           await prisma.order.create({
             data: {
+              clientRef: mutationId ? `${mutationId}:order` : null,
               userId: updatedSession.userId,
               totalAmount: parseFloat(additionalAmount),
               paymentMethod: paymentMethod || 'cash',
@@ -326,6 +351,54 @@ export async function POST(req: NextRequest) {
           data: { status: 'COMPLETED' },
         });
         return NextResponse.json({ success: true, mutationId, session: endedSession });
+      }
+
+      case 'PAUSE_SESSION': {
+        const { sessionId, consoleId, remainingSeconds } = payload;
+        const session = await prisma.gameSession.findFirst({
+          where: {
+            OR: [
+              ...(sessionId ? [{ id: String(sessionId) }] : []),
+              ...(consoleId ? [{ consoleId: String(consoleId), status: 'ACTIVE' }] : []),
+            ],
+          },
+        });
+        if (!session) {
+          return NextResponse.json({ success: false, error: 'Active session not found to pause.' }, { status: 404 });
+        }
+        const pausedRemainingSeconds = Math.max(1, Number(remainingSeconds) || Math.floor((session.endTime.getTime() - Date.now()) / 1000));
+        const updated = await prisma.gameSession.update({
+          where: { id: session.id },
+          data: { status: 'PAUSED', pausedRemainingSeconds },
+        });
+        return NextResponse.json({ success: true, mutationId, session: updated });
+      }
+
+      case 'RESUME_SESSION': {
+        const { sessionId, consoleId } = payload;
+        const session = await prisma.gameSession.findFirst({
+          where: {
+            OR: [
+              ...(sessionId ? [{ id: String(sessionId) }] : []),
+              ...(consoleId ? [{ consoleId: String(consoleId), status: 'PAUSED' }] : []),
+            ],
+          },
+        });
+        if (!session) {
+          return NextResponse.json({ success: false, error: 'Paused session not found to resume.' }, { status: 404 });
+        }
+        const remainingSeconds = session.pausedRemainingSeconds && session.pausedRemainingSeconds > 0
+          ? session.pausedRemainingSeconds
+          : 60;
+        const updated = await prisma.gameSession.update({
+          where: { id: session.id },
+          data: {
+            status: 'ACTIVE',
+            endTime: new Date(Date.now() + remainingSeconds * 1000),
+            pausedRemainingSeconds: 0,
+          },
+        });
+        return NextResponse.json({ success: true, mutationId, session: updated });
       }
 
       case 'CREATE_ORDER': {

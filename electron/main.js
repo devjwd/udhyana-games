@@ -2,8 +2,21 @@
 delete process.env.ELECTRON_RUN_AS_NODE;
 
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+// Prevent Chromium GPU compositing frame-buffer flashes when switching/repainting views
+app.disableHardwareAcceleration();
 const path = require('path');
 const fs = require('fs');
+const DEFAULT_APP_USER_DATA_DIR = app.getPath('userData');
+const LEGACY_APP_USER_DATA_DIR = path.join(app.getPath('appData'), 'Udhyana Games Reception');
+const PORTABLE_FOLDER_DIR = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
+const PORTABLE_MARKER_PATH = path.join(PORTABLE_FOLDER_DIR, 'reception-portable.json');
+const IS_PORTABLE_FOLDER = Boolean(process.env.PORTABLE_EXECUTABLE_DIR) || fs.existsSync(PORTABLE_MARKER_PATH);
+const RECEPTION_USER_DATA_DIR = IS_PORTABLE_FOLDER
+  ? path.join(PORTABLE_FOLDER_DIR, 'ReceptionData')
+  : LEGACY_APP_USER_DATA_DIR;
+if (path.resolve(LEGACY_APP_USER_DATA_DIR) !== path.resolve(RECEPTION_USER_DATA_DIR)) {
+  app.setPath('userData', RECEPTION_USER_DATA_DIR);
+}
 
 // Catch any unhandled errors
 process.on('uncaughtException', (err) => {
@@ -21,9 +34,11 @@ let currentTargetUrl = '';
 
 function loadConfig() {
   const candidatePaths = [
+    path.join(app.getPath('userData'), 'reception-config.json'),
+    path.join(LEGACY_APP_USER_DATA_DIR, 'reception-config.json'),
+    path.join(DEFAULT_APP_USER_DATA_DIR, 'reception-config.json'),
     path.join(__dirname, '..', 'reception-config.json'),
     path.join(process.resourcesPath || '', 'reception-config.json'),
-    path.join(app.getPath('userData'), 'reception-config.json'),
     path.join(process.cwd(), 'reception-config.json'),
   ];
 
@@ -190,22 +205,28 @@ async function callTerminalApi(endpoint, options = {}) {
     console.warn('[Terminal] Failed to read terminal secret:', err.message);
   }
   const url = `${baseUrl}${endpoint}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-terminal-secret': secret,
+        ...(options.headers || {}),
+      },
+    });
 
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-terminal-secret': secret,
-      ...(options.headers || {}),
-    },
-  });
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new Error(errorData.error || `HTTP ${res.status}: ${res.statusText}`);
+    }
 
-  if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || `HTTP ${res.status}: ${res.statusText}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return await res.json();
 }
 
 let pgPool = null;
@@ -232,78 +253,233 @@ function getDirectDbPool() {
 // =========================================================
 // LOCAL DATABASE & OFFLINE-FIRST ENGINE
 // =========================================================
-const LOCAL_DB_DIR = path.join(__dirname, '..', 'local_database');
-const LOCAL_TERMINAL_PATH = path.join(LOCAL_DB_DIR, 'terminal_state.json');
-const LOCAL_QUEUE_PATH = path.join(LOCAL_DB_DIR, 'offline_sync_queue.json');
+const LEGACY_LOCAL_DB_DIR = path.join(__dirname, '..', 'local_database');
+const LOCAL_DB_DIR = app.getPath('userData');
+const LEGACY_APP_DATA_DIR = path.join(LEGACY_APP_USER_DATA_DIR, 'udhyana-local-database');
+const LEGACY_DATA_DIRS = [
+  LEGACY_APP_DATA_DIR,
+  DEFAULT_APP_USER_DATA_DIR,
+  LEGACY_APP_USER_DATA_DIR,
+  LEGACY_LOCAL_DB_DIR,
+];
+const RECEPTION_DATA_PATH = path.join(LOCAL_DB_DIR, 'reception-data.json');
+const LG_KEYS_PATH = path.join(LOCAL_DB_DIR, 'lg_tv_keys.json');
 
 function ensureLocalDbFiles() {
   if (!fs.existsSync(LOCAL_DB_DIR)) fs.mkdirSync(LOCAL_DB_DIR, { recursive: true });
-  if (!fs.existsSync(LOCAL_QUEUE_PATH)) fs.writeFileSync(LOCAL_QUEUE_PATH, '[]', 'utf8');
+  for (const fileName of ['reception-config.json', 'terminal-secret.txt']) {
+    const destination = path.join(LOCAL_DB_DIR, fileName);
+    if (fs.existsSync(destination)) continue;
+    const sourcePaths = [
+      ...LEGACY_DATA_DIRS.map((legacyDir) => path.join(legacyDir, fileName)),
+      ...(fileName === 'reception-config.json'
+        ? [path.join(__dirname, '..', fileName), path.join(process.resourcesPath || '', fileName)]
+        : []),
+    ];
+    for (const source of sourcePaths) {
+      if (!fs.existsSync(source)) continue;
+      try {
+        fs.copyFileSync(source, destination);
+        break;
+      } catch (err) {
+        console.warn(`[Local DB] Failed to migrate ${fileName}:`, err.message);
+      }
+    }
+  }
+  if (!fs.existsSync(LG_KEYS_PATH)) {
+    for (const legacyDir of LEGACY_DATA_DIRS) {
+      const legacyKeysPath = path.join(legacyDir, 'lg_tv_keys.json');
+      if (fs.existsSync(legacyKeysPath)) {
+        try {
+          fs.copyFileSync(legacyKeysPath, LG_KEYS_PATH);
+          break;
+        } catch (err) {
+          console.warn('[Local DB] Failed to migrate LG pairing keys:', err.message);
+        }
+      }
+    }
+  }
+  if (fs.existsSync(RECEPTION_DATA_PATH)) return;
+
+  const migrated = {
+    version: 1,
+    appState: null,
+    terminalState: null,
+    offlineQueue: [],
+    localMirror: null,
+    tvConfigs: [],
+    remoteVideoState: {},
+  };
+  const legacySections = [
+    ['terminal_state.json', 'terminalState', (value) => value],
+    ['offline_sync_queue.json', 'offlineQueue', (value) => Array.isArray(value) ? value : []],
+    ['udhyana_local.json', 'localMirror', (value) => value],
+    ['tv_config.json', 'tvConfigs', (value) => Array.isArray(value) ? value : []],
+    ['remote_video_state.json', 'remoteVideoState', (value) => value],
+  ];
+
+  for (const [fileName, section, normalize] of legacySections) {
+    for (const legacyDir of LEGACY_DATA_DIRS) {
+      const legacyPath = path.join(legacyDir, fileName);
+      if (!fs.existsSync(legacyPath)) continue;
+      try {
+        migrated[section] = normalize(JSON.parse(fs.readFileSync(legacyPath, 'utf8')));
+        break;
+      } catch (err) {
+        console.warn(`[Local DB] Failed to migrate ${fileName}:`, err.message);
+      }
+    }
+  }
+
+  for (const legacyDir of [LEGACY_APP_USER_DATA_DIR, DEFAULT_APP_USER_DATA_DIR]) {
+    const legacyReceptionDataPath = path.join(legacyDir, 'reception-data.json');
+    if (!fs.existsSync(legacyReceptionDataPath)) continue;
+    try {
+      const legacyData = JSON.parse(fs.readFileSync(legacyReceptionDataPath, 'utf8'));
+      if (!legacyData || typeof legacyData !== 'object' || Array.isArray(legacyData)) {
+        throw new Error('Legacy reception data must be a JSON object.');
+      }
+      if (!writeReceptionData(legacyData)) {
+        throw new Error('Failed to write migrated reception data.');
+      }
+      return;
+    } catch (err) {
+      console.warn('[Local DB] Failed to migrate existing reception-data.json:', err.message);
+    }
+  }
+
+  writeReceptionData(migrated);
+}
+
+function readReceptionData() {
+  ensureLocalDbFiles();
+  try {
+    return JSON.parse(fs.readFileSync(RECEPTION_DATA_PATH, 'utf8'));
+  } catch (err) {
+    console.error('[Local DB] Failed to read reception-data.json:', err);
+    throw err;
+  }
+}
+
+function writeReceptionData(data) {
+  const tempPath = `${RECEPTION_DATA_PATH}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(LOCAL_DB_DIR, { recursive: true });
+    fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tempPath, RECEPTION_DATA_PATH);
+    return true;
+  } catch (err) {
+    console.error('[Local DB] Failed to save reception-data.json:', err);
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch (cleanupError) {
+      console.warn('[Local DB] Failed to remove temporary data file:', cleanupError.message);
+    }
+    return false;
+  }
+}
+
+function getReceptionSection(section, fallback) {
+  const data = readReceptionData();
+  return data[section] === undefined || data[section] === null ? fallback : data[section];
+}
+
+function setReceptionSection(section, value) {
+  const data = readReceptionData();
+  data[section] = value;
+  return writeReceptionData(data);
 }
 
 function readLocalTerminalState() {
-  ensureLocalDbFiles();
-  try {
-    if (fs.existsSync(LOCAL_TERMINAL_PATH)) {
-      return JSON.parse(fs.readFileSync(LOCAL_TERMINAL_PATH, 'utf8'));
-    }
-  } catch (err) {
-    console.warn('[Local DB] Error reading terminal_state.json:', err.message);
-  }
-  return null;
+  return getReceptionSection('terminalState', null);
 }
 
 function writeLocalTerminalState(data) {
-  ensureLocalDbFiles();
-  try {
-    fs.writeFileSync(LOCAL_TERMINAL_PATH, JSON.stringify(data, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.warn('[Local DB] Error saving terminal_state.json:', err.message);
-    return false;
-  }
+  return setReceptionSection('terminalState', data);
 }
 
 function appendToOfflineQueue(action) {
   ensureLocalDbFiles();
   try {
-    let queue = [];
-    if (fs.existsSync(LOCAL_QUEUE_PATH)) {
-      queue = JSON.parse(fs.readFileSync(LOCAL_QUEUE_PATH, 'utf8') || '[]');
-    }
-    queue.push({
-      id: 'off_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+    const queue = getReceptionSection('offlineQueue', []);
+    const mutationId = action.mutationId || 'off_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+    const queuedItem = {
+      id: mutationId,
+      mutationId,
       ...action,
       timestamp: new Date().toISOString()
-    });
-    fs.writeFileSync(LOCAL_QUEUE_PATH, JSON.stringify(queue, null, 2), 'utf8');
+    };
+    queue.push(queuedItem);
+    if (!setReceptionSection('offlineQueue', queue)) {
+      throw new Error('Queue write failed.');
+    }
     console.log(`[Local DB] Enqueued offline action: ${action.type}`);
+    return queuedItem;
   } catch (err) {
     console.warn('[Local DB] Error appending to offline queue:', err.message);
+    return null;
   }
 }
 
 async function flushOfflineQueueIfOnline() {
   try {
     const pool = getDirectDbPool();
-    if (!pool) return;
-    if (!fs.existsSync(LOCAL_QUEUE_PATH)) return;
-    const raw = fs.readFileSync(LOCAL_QUEUE_PATH, 'utf8');
-    const queue = JSON.parse(raw || '[]');
+    const queue = getReceptionSection('offlineQueue', []);
     if (queue.length === 0) return;
 
     console.log(`[Auto-Sync] Flushing ${queue.length} offline actions to Supabase cloud...`);
     const remaining = [];
     for (const item of queue) {
       try {
+        const mutationId = item.mutationId || item.id;
+        const apiAction = item.type === 'CHECKOUT'
+          ? 'CHECKOUT'
+          : item.type === 'session_end'
+            ? 'END'
+            : item.type === 'session_action'
+              ? item.payload?.action
+              : item.type === 'add_time'
+                ? 'EXTEND'
+                : item.type === 'settle_postpaid'
+                  ? 'SETTLE_POSTPAID'
+                  : null;
+
+        if (apiAction) {
+          try {
+            const apiResult = await callTerminalApi('/api/terminal', {
+              method: 'POST',
+              body: JSON.stringify({
+                action: apiAction,
+                ...(item.payload || {}),
+                mutationId,
+              }),
+            });
+            if (apiResult?.success) continue;
+            throw new Error(apiResult?.error || `Terminal API rejected ${apiAction}.`);
+          } catch (apiError) {
+            if (!pool) throw apiError;
+            console.warn(`[Auto-Sync] API sync failed for ${item.id}; trying direct database:`, apiError.message);
+          }
+        }
+
+        if (!pool) throw new Error('No terminal API or direct database connection is configured.');
+
         if (item.type === 'CHECKOUT' || item.type === 'session_start') {
           const { cartItems, totalAmount, paymentMethod = 'cash', sessionData = [], walkInName, userId } = item.payload || {};
+          const mutationId = item.mutationId || item.id;
+          if (mutationId) {
+            const replayed = await pool.query(
+              'SELECT id FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
+              [String(mutationId)]
+            );
+            if (replayed.rows.length > 0) continue;
+          }
           const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
           const orderCreated = item.payload?.createdAt ? new Date(item.payload.createdAt) : new Date(item.timestamp || Date.now());
 
           await pool.query(
-            'INSERT INTO "Order" (id, "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6)',
-            [orderId, userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED', orderCreated]
+            'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7)',
+            [orderId, mutationId ? String(mutationId) : null, userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED', orderCreated]
           );
           for (const it of (cartItems || [])) {
             const itemId = 'item_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
@@ -312,7 +488,7 @@ async function flushOfflineQueueIfOnline() {
               [itemId, orderId, it.name || 'Order Item', Number(it.price) || 0, it.type || 'session', Number(it.quantity) || 1]
             );
           }
-          for (const s of sessionData) {
+          for (const [sessionIndex, s] of sessionData.entries()) {
             const sessId = 'sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
             const sessStart = s.startTime ? new Date(s.startTime) : orderCreated;
             const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
@@ -321,8 +497,8 @@ async function flushOfflineQueueIfOnline() {
             const sessStatus = isStillActive ? 'ACTIVE' : 'COMPLETED';
 
             await pool.query(
-              'INSERT INTO "GameSession" (id, "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "checkedOutAt") VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8)',
-              [sessId, s.consoleId, s.playerName || walkInName || 'Guest', sessStart, sessEnd, sessStatus, userId || null, isStillActive ? null : sessEnd]
+              'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "checkedOutAt") VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)',
+              [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', sessStart, sessEnd, sessStatus, userId || null, isStillActive ? null : sessEnd]
             );
           }
         } else if (item.type === 'session_end') {
@@ -348,11 +524,77 @@ async function flushOfflineQueueIfOnline() {
             );
           }
         } else if (item.type === 'add_time') {
-          const { consoleId, additionalSeconds } = item.payload || {};
+          const { consoleId, additionalSeconds, mutationId, addedPrice, additionalAmount, paymentMethod = 'cash', playerName } = item.payload || {};
+          if (item.mutationId) {
+            const replayed = await pool.query(
+              'SELECT id FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
+              [String(item.mutationId)]
+            );
+            if (replayed.rows.length > 0) continue;
+          }
           await pool.query(
             'UPDATE "GameSession" SET "endTime" = "endTime" + make_interval(secs => $1) WHERE "consoleId" = $2 AND status IN (\'ACTIVE\', \'PAUSED\')',
             [Number(additionalSeconds) || 0, consoleId]
           );
+          const extensionAmount = Number(addedPrice ?? additionalAmount) || 0;
+          if (extensionAmount > 0) {
+            const sessionResult = await pool.query(
+              'SELECT "userId" FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) LIMIT 1',
+              [consoleId, 'ACTIVE', 'PAUSED']
+            );
+            const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+            await pool.query(
+              'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+              [
+                orderId,
+                item.mutationId ? String(item.mutationId) : (mutationId ? String(mutationId) : null),
+                sessionResult.rows[0]?.userId || null,
+                extensionAmount,
+                paymentMethod,
+                'COMPLETED'
+              ]
+            );
+          }
+        } else if (item.type === 'settle_postpaid') {
+          const { sessionId, consoleId, totalAmount, paymentMethod = 'cash', items = [] } = item.payload || {};
+          if (item.mutationId) {
+            const replayed = await pool.query(
+              'SELECT id FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
+              [String(item.mutationId)]
+            );
+            if (replayed.rows.length > 0) continue;
+          }
+          const client = await pool.connect();
+          try {
+            await client.query('BEGIN');
+            const sessionResult = await client.query(
+              'SELECT id, "userId" FROM "GameSession" WHERE ($1::text IS NULL OR id = $1) AND ($2::text IS NULL OR "consoleId" = $2) AND status IN ($3, $4) LIMIT 1',
+              [sessionId || null, consoleId || null, 'ACTIVE', 'PAUSED']
+            );
+            if (sessionResult.rows.length === 0) throw new Error('Postpaid session not found.');
+            const session = sessionResult.rows[0];
+            await client.query(
+              'UPDATE "GameSession" SET status = $1, "checkedOutAt" = NOW(), "endTime" = NOW() WHERE id = $2',
+              ['COMPLETED', session.id]
+            );
+            const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+            await client.query(
+              'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+              [orderId, item.mutationId ? String(item.mutationId) : null, session.userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED']
+            );
+            for (const it of items) {
+              await client.query(
+                'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
+                ['item_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), orderId, it.name || 'Session Charge', Number(it.price) || 0, it.type || 'session', Number(it.quantity) || 1]
+              );
+            }
+            await client.query('COMMIT');
+          } catch (settleErr) {
+            await client.query('ROLLBACK');
+            throw settleErr;
+          } finally {
+            client.release();
+          }
         } else {
           // Keep unhandled item types in queue so they are not silently lost
           remaining.push(item);
@@ -362,7 +604,9 @@ async function flushOfflineQueueIfOnline() {
         remaining.push(item);
       }
     }
-    fs.writeFileSync(LOCAL_QUEUE_PATH, JSON.stringify(remaining, null, 2), 'utf8');
+      const originalIds = new Set(queue.map((item) => item.id));
+      const newlyQueued = getReceptionSection('offlineQueue', []).filter((item) => !originalIds.has(item.id));
+      setReceptionSection('offlineQueue', [...remaining, ...newlyQueued]);
   } catch (err) {
     console.warn('[Auto-Sync] Batch flush error:', err.message);
   }
@@ -372,18 +616,41 @@ async function flushOfflineQueueIfOnline() {
 ipcMain.handle('terminal:get-local-db-path', () => LOCAL_DB_DIR);
 
 ipcMain.handle('terminal:load-local-state', () => {
-  return readLocalTerminalState();
+  const terminalState = readLocalTerminalState() || {};
+  const mirror = getReceptionSection('localMirror', {}) || {};
+  return {
+    ...terminalState,
+    consoles: terminalState.consoles?.length ? terminalState.consoles : mirror.consoles || [],
+    snacks: terminalState.snacks?.length ? terminalState.snacks : mirror.snacks || [],
+    members: mirror.members || mirror.customers || mirror.users || [],
+    baseRate: terminalState.baseRate || terminalState.pricing?.baseRate || mirror.pricing?.baseHourlyRate,
+    extraControllerRate: terminalState.extraControllerRate ||
+      terminalState.pricing?.extraControllerRate ||
+      mirror.pricing?.extraControllerRate,
+  };
 });
 
 ipcMain.handle('terminal:save-local-state', (event, data) => {
   return writeLocalTerminalState(data);
 });
 
+ipcMain.handle('terminal:load-app-state', () => {
+  return getReceptionSection('appState', null);
+});
+
+ipcMain.handle('terminal:save-app-state', (event, appState) => {
+  if (!appState || typeof appState !== 'object' || Array.isArray(appState)) {
+    throw new Error('Invalid reception app state.');
+  }
+  return setReceptionSection('appState', appState);
+});
+
 ipcMain.handle('terminal:get-config', async () => {
   const config = loadConfig();
   return {
     apiBaseUrl: config.apiBaseUrl || 'http://localhost:3000',
-    localDbDir: LOCAL_DB_DIR
+    localDbDir: LOCAL_DB_DIR,
+    dataFile: RECEPTION_DATA_PATH,
   };
 });
 
@@ -480,8 +747,7 @@ ipcMain.handle('terminal:fetch-live', async () => {
       writeLocalTerminalState(liveResult);
       return liveResult;
     } catch (dbErr) {
-      console.warn('[DB Error] Operating in 100% Offline Mode. Reading from local_database/ directory...');
-      // 3. Fallback to local_database/ folder
+      console.warn('[DB Error] Operating offline with the last saved terminal state.');
       const cached = readLocalTerminalState();
       if (cached) {
         return { ...cached, isOffline: true, fromLocalDb: true };
@@ -506,17 +772,34 @@ ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const { cartItems, totalAmount, paymentMethod = 'cash', sessionData = [], walkInName, userId: pUserId } = orderPayload;
+        const { cartItems, totalAmount, paymentMethod = 'cash', sessionData = [], walkInName, userId: pUserId, mutationId } = orderPayload;
         let userId = pUserId;
         if (!userId && walkInName && walkInName.trim()) {
           const match = await client.query('SELECT id FROM "User" WHERE username ILIKE $1 OR "fullName" ILIKE $1 LIMIT 1', [walkInName.trim()]);
           if (match.rows.length > 0) userId = match.rows[0].id;
         }
 
+        if (mutationId) {
+          const replayed = await client.query(
+            'SELECT id, "totalAmount", "paymentMethod", "createdAt" FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
+            [String(mutationId)]
+          );
+          if (replayed.rows.length > 0) {
+            await client.query('COMMIT');
+            return {
+              success: true,
+              mutationId,
+              replayed: true,
+              orderId: replayed.rows[0].id,
+              totalAmount: replayed.rows[0].totalAmount,
+            };
+          }
+        }
+
         const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
         await client.query(
-          'INSERT INTO "Order" (id, "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, NOW())',
-          [orderId, userId || null, totalAmount, paymentMethod, 'COMPLETED']
+          'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+          [orderId, mutationId ? String(mutationId) : null, userId || null, totalAmount, paymentMethod, 'COMPLETED']
         );
 
         for (const it of (cartItems || [])) {
@@ -527,12 +810,12 @@ ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
           );
         }
 
-        for (const s of sessionData) {
+        for (const [sessionIndex, s] of sessionData.entries()) {
           const sessId = 'sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
           const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
           await client.query(
-            'INSERT INTO "GameSession" (id, "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId") VALUES ($1, $2, $3, NOW(), NOW() + make_interval(secs => $4), $5, 0, $6)',
-            [sessId, s.consoleId, s.playerName || walkInName || 'Guest', durSec, 'ACTIVE', userId || null]
+            'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId") VALUES ($1, $2, $3, $4, NOW(), NOW() + make_interval(secs => $5), $6, 0, $7)',
+            [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', durSec, 'ACTIVE', userId || null]
           );
         }
 
@@ -576,11 +859,11 @@ ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
         client.release();
       }
     } catch {
-      console.warn('[DB Checkout Offline] Appending to local_database/offline_sync_queue.json...');
-      // 3. Save to local_database/ offline queue
+      console.warn('[DB Checkout Offline] Appending to the local reception queue...');
       const orderId = 'off_ord_' + Date.now();
       appendToOfflineQueue({
         type: 'CHECKOUT',
+        mutationId: orderPayload.mutationId || orderId,
         payload: orderPayload
       });
       return { success: true, isOffline: true, queuedInLocalDb: true, orderId, totalAmount: orderPayload.totalAmount };
@@ -614,6 +897,43 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
         const { consoleId } = payload;
         await pool.query('UPDATE "GameSession" SET status = $1, "checkedOutAt" = NOW() WHERE "consoleId" = $2 AND status IN ($3, $4)', ['COMPLETED', consoleId, 'ACTIVE', 'PAUSED']);
         return { success: true };
+      } else if (action === 'EXTEND') {
+        const { consoleId, addedSeconds, addedPrice, paymentMethod = 'cash', playerName, mutationId } = payload;
+        if (mutationId) {
+          const replayedOrder = await pool.query(
+            'SELECT id FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
+            [String(mutationId)]
+          );
+          if (replayedOrder.rows.length > 0) return { success: true, replayed: true };
+        }
+        const sessionResult = await pool.query(
+          'SELECT id, "userId", "endTime", status, "pausedRemainingSeconds" FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) LIMIT 1',
+          [consoleId, 'ACTIVE', 'PAUSED']
+        );
+        if (sessionResult.rows.length === 0) throw new Error('Active session not found to extend.');
+
+        const session = sessionResult.rows[0];
+        const seconds = Math.max(1, Number(addedSeconds) || 3600);
+        if (session.status === 'PAUSED') {
+          await pool.query(
+            'UPDATE "GameSession" SET "pausedRemainingSeconds" = COALESCE("pausedRemainingSeconds", 0) + $1 WHERE id = $2',
+            [seconds, session.id]
+          );
+        } else {
+          await pool.query(
+            'UPDATE "GameSession" SET "endTime" = GREATEST("endTime", NOW()) + make_interval(secs => $1) WHERE id = $2',
+            [seconds, session.id]
+          );
+        }
+
+        if (Number(addedPrice) > 0) {
+          const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+          await pool.query(
+            'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+            [orderId, mutationId ? String(mutationId) : null, session.userId || null, Number(addedPrice), paymentMethod, 'COMPLETED']
+          );
+        }
+        return { success: true };
       } else if (action === 'START_POSTPAID') {
         const { consoleId, guestName, userId, extraControllers } = payload;
         const sId = 'sess_' + Date.now();
@@ -622,13 +942,65 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
           [sId, consoleId, guestName || 'Guest', Number(extraControllers) || 0, userId || null]
         );
         return { success: true, sessionId: sId };
+      } else if (action === 'SETTLE_POSTPAID') {
+        const { sessionId, consoleId, totalAmount, paymentMethod = 'cash', items = [], mutationId } = payload;
+        if (mutationId) {
+          const replayedOrder = await pool.query(
+            'SELECT id, "totalAmount" FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
+            [String(mutationId)]
+          );
+          if (replayedOrder.rows.length > 0) {
+            return { success: true, replayed: true, orderId: replayedOrder.rows[0].id };
+          }
+        }
+
+        const sessionResult = await pool.query(
+          'SELECT id, "userId", "consoleId" FROM "GameSession" WHERE ($1::text IS NULL OR id = $1) AND ($2::text IS NULL OR "consoleId" = $2) AND status IN ($3, $4) LIMIT 1',
+          [sessionId || null, consoleId || null, 'ACTIVE', 'PAUSED']
+        );
+        if (sessionResult.rows.length === 0) throw new Error('Postpaid session not found.');
+
+        const session = sessionResult.rows[0];
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(
+            'UPDATE "GameSession" SET status = $1, "checkedOutAt" = NOW(), "endTime" = NOW() WHERE id = $2',
+            ['COMPLETED', session.id]
+          );
+          const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+          await client.query(
+            'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+            [orderId, mutationId ? String(mutationId) : null, session.userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED']
+          );
+          for (const item of items) {
+            await client.query(
+              'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
+              ['item_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), orderId, item.name || 'Session Charge', Number(item.price) || 0, item.type || 'session', Number(item.quantity) || 1]
+            );
+          }
+          await client.query('COMMIT');
+          return { success: true, orderId };
+        } catch (dbErr) {
+          await client.query('ROLLBACK');
+          throw dbErr;
+        } finally {
+          client.release();
+        }
       }
       return { success: true };
     } catch {
-      console.warn('[Session Action Offline] Queued locally in local_database/');
+      console.warn('[Session Action Offline] Queued in the local reception data file.');
       appendToOfflineQueue({
-        type: action === 'END' ? 'session_end' : 'session_action',
-        payload
+        type: action === 'END' ? 'session_end' : action === 'EXTEND' ? 'add_time' : action === 'SETTLE_POSTPAID' ? 'settle_postpaid' : 'session_action',
+        mutationId: payload.mutationId,
+        payload: action === 'END'
+          ? { consoleId: payload.consoleId, endedAt: new Date().toISOString() }
+          : action === 'EXTEND'
+            ? { consoleId: payload.consoleId, additionalSeconds: payload.addedSeconds, ...payload }
+            : action === 'SETTLE_POSTPAID'
+              ? payload
+              : { ...payload, action }
       });
       return { success: true, isOffline: true, queuedInLocalDb: true };
     }
@@ -638,16 +1010,12 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
 // =========================================================
 // SMART TV CONTROLLER (OFFLINE LAN / WI-FI)
 // =========================================================
-const TV_CONFIG_PATH = path.join(LOCAL_DB_DIR, 'tv_config.json');
-const LG_KEYS_PATH = path.join(LOCAL_DB_DIR, 'lg_tv_keys.json');
-
 function getLocalTvConfigs() {
+  ensureLocalDbFiles();
   try {
-    if (fs.existsSync(TV_CONFIG_PATH)) {
-      return JSON.parse(fs.readFileSync(TV_CONFIG_PATH, 'utf8'));
-    }
+    return getReceptionSection('tvConfigs', []);
   } catch (err) {
-    console.warn('[TV Controller] Failed to read tv_config.json:', err.message);
+    console.warn('[TV Controller] Failed to read local TV configuration:', err.message);
   }
   return [];
 }
@@ -733,7 +1101,7 @@ ipcMain.handle('tv:get-configs', () => {
 
 ipcMain.handle('tv:save-configs', (event, newConfigs) => {
   try {
-    fs.writeFileSync(TV_CONFIG_PATH, JSON.stringify(newConfigs, null, 2), 'utf8');
+    setReceptionSection('tvConfigs', newConfigs);
     return { success: true, configs: newConfigs };
   } catch (err) {
     return { success: false, message: err.message };
@@ -770,7 +1138,7 @@ ipcMain.handle('tv:save-station', (event, { stationId, ip, mac, tvBrand, hdmiInp
         enabled: true,
       });
     }
-    fs.writeFileSync(TV_CONFIG_PATH, JSON.stringify(updated, null, 2), 'utf8');
+    setReceptionSection('tvConfigs', updated);
     return { success: true, message: `Network settings saved for ${stationId}`, configs: updated };
   } catch (err) {
     return { success: false, message: err.message };
@@ -839,13 +1207,10 @@ ipcMain.handle('tv:control', async (event, { stationId, action, message, hdmiPor
 // =========================================================
 // STATION POD REMOTE VIDEO BROADCAST ENGINE (OFFLINE)
 // =========================================================
-const REMOTE_VIDEO_STATE_PATH = path.join(LOCAL_DB_DIR, 'remote_video_state.json');
-
 function getLocalVideoState() {
+  ensureLocalDbFiles();
   try {
-    if (fs.existsSync(REMOTE_VIDEO_STATE_PATH)) {
-      return JSON.parse(fs.readFileSync(REMOTE_VIDEO_STATE_PATH, 'utf8') || '{}');
-    }
+    return getReceptionSection('remoteVideoState', {});
   } catch (err) {
     console.warn('[Video Engine] Error reading remote_video_state.json:', err.message);
   }
@@ -853,13 +1218,7 @@ function getLocalVideoState() {
 }
 
 function saveLocalVideoState(state) {
-  try {
-    fs.writeFileSync(REMOTE_VIDEO_STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.warn('[Video Engine] Error writing remote_video_state.json:', err.message);
-    return false;
-  }
+  return setReceptionSection('remoteVideoState', state);
 }
 
 ipcMain.handle('pod:play-video', (event, { stationId, url, title, loop }) => {
@@ -893,6 +1252,7 @@ ipcMain.handle('pod:get-videos', () => {
 // App Lifecycle
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  ensureLocalDbFiles();
   createWindow();
 
   // Periodically check and flush offline queue every 30 seconds

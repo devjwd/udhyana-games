@@ -42,13 +42,15 @@ Udhyana Games is an end-to-end gaming lounge operating system that unifies a cus
 | **`src/backend/`** | Core business logic: `actions.ts` (Next.js server actions), `localDb.ts` (offline filesystem sync), `schema.prisma` & `schema.sql` (database models). |
 | **`src/components/`** | Reusable UI design system: navigation, layouts, modal dialogs, cards, and shopping drawers. |
 | **`src/lib/`** | Prisma database client (`prisma.ts`), NextAuth configuration (`auth.ts`), and Dexie browser IndexedDB (`local-db/`). |
-| **`electron/`** | Standalone Windows desktop wrapper for Reception Desk. Contains `main.js` (IPC & process lifecycle), `preload.js`, and `electron/app/` (emergency fallback offline UI). |
-| **`local_database/`** | Dedicated local JSON state for the offline lounge engine: `terminal_state.json` (live active timers), `offline_sync_queue.json` (pending unsynced transactions), and `udhyana_local.json` (offline mirror). |
-| **`scripts/`** | Maintenance and CLI utilities: `inspect-db.mjs`, `test-db.mjs`, `seed-games.mjs`, `reset-fresh.mjs`, `test-local-db-sync.mjs`, `generate_icons.js`, and `make_ico.py`. |
-| **`build/`** | Windows application icons (`icon.ico`, `icon.png`, `icon_256.png`) used by `electron-builder`. |
+| **`electron/`** | Standalone Windows desktop wrapper for Reception Desk. Contains `main.js` (IPC & process lifecycle), `preload.js`, and `electron/app/` (offline UI). |
+| **`local_database/`** | Development fixtures and example JSON formats. Reception data lives in the copyable app folder's `ReceptionData/` directory. |
+| **`scripts/`** | Maintenance and CLI utilities: database inspection/testing, icon generation, seeding, and Android build helpers. |
+| **`UDHYANA_STATION_POD/`** | Canonical station-pod setup package. Copy this folder to a USB drive for each tablet. |
+| **`build/`** | Windows installer icon (`icon.ico`) and its generated PNG source. |
 | **`reception-config.json`**| Configuration file for the Reception Desktop app specifying target URLs and local endpoints. |
-| **`start_reception_desktop.bat`** | Windows batch script to launch the local backend and desktop reception POS in one click. |
-| **`build_reception_app.bat`** | Windows batch script to package the standalone Windows `.exe` installer. |
+| **`1_START_LOUNGE_SERVER.bat`** | Detects the LAN IP, prepares the pod package, and starts the lounge server. |
+| **`LAUNCH_RECEPTION.bat`** | Opens the Electron reception app in development. |
+| **`BUILD_DESKTOP_APP.bat`** | Builds `Udhyana Reception Folder/`, ready to copy to the reception PC. |
 
 ---
 
@@ -86,8 +88,9 @@ npm run db:inspect    # Verify database counts and connection
 | **Reception POS (Web)** | Visit `http://localhost:3000/reception` | Requires RECEPTION or ADMIN role |
 | **Station TV Dashboard**| Visit `http://localhost:3000/stations` | Live full-screen lounge overview |
 | **Reception Desktop App** | `npm run desktop:dev` | Opens native Electron POS window |
-| **1-Click Windows Launcher** | Double-click `start_reception_desktop.bat` | Starts server & desktop app |
-| **Package Windows .EXE** | `npm run package:exe` or run `build_reception_app.bat` | Output in `dist-electron/` |
+| **Start Lounge** | Double-click `1_START_LOUNGE_SERVER.bat` | Starts the LAN server and prepares `UDHYANA_STATION_POD/` |
+| **Launch Reception** | Double-click `LAUNCH_RECEPTION.bat` | Opens the Electron development app |
+| **Build reception folder** | Double-click `BUILD_DESKTOP_APP.bat` | Creates `Udhyana Reception Folder/`, ready to copy to the reception PC |
 
 ---
 
@@ -96,8 +99,10 @@ npm run db:inspect    # Verify database counts and connection
 Udhyana Games is engineered to be **resilient against internet drops**:
 
 1. **Online State**: Transactions, active session timers, and food/beverage orders immediately save to PostgreSQL (Cloud Supabase).
-2. **Offline Mode**: If Wi-Fi or internet connection fails, the Reception Terminal seamlessly appends orders and active session state to `local_database/offline_sync_queue.json` and IndexedDB.
-3. **Auto-Recovery**: As soon as internet connectivity returns, the background sync engine drains the queue and reconciles records with the cloud database.
+2. **Offline Mode**: The standalone Electron Reception app continues using its local catalog, sessions, bookings, member cache, register history, and durable pending-mutation queue. In the copyable desktop folder, these are stored together in `ReceptionData/reception-data.json`. The web Reception page uses IndexedDB separately.
+3. **Auto-Recovery**: When configured cloud connectivity returns, the desktop app retries pending mutations and refreshes its cached data.
+
+Run `BUILD_DESKTOP_APP.bat`, then copy the entire `Udhyana Reception Folder` to the reception PC and launch `Udhyana Games Reception.exe` inside it. Keep the `ReceptionData` folder beside the executable when moving or backing up the app; it contains the local database, configuration, terminal secret, and TV pairing keys. Existing AppData records are migrated to this folder on first launch. Choose a writable location on the reception PC (not `Program Files`).
 
 ---
 

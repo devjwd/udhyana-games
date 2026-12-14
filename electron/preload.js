@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('terminalAPI', {
   getLocalDbPath: () => ipcRenderer.invoke('terminal:get-local-db-path'),
   loadLocalState: () => ipcRenderer.invoke('terminal:load-local-state'),
   saveLocalState: (data) => ipcRenderer.invoke('terminal:save-local-state', data),
+  loadAppState: () => ipcRenderer.invoke('terminal:load-app-state'),
+  saveAppState: (data) => ipcRenderer.invoke('terminal:save-app-state', data),
 });
 
 contextBridge.exposeInMainWorld('tvAPI', {

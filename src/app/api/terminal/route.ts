@@ -397,7 +397,16 @@ export async function POST(req: NextRequest) {
 
     // B. Session Extension
     if (action === 'EXTEND') {
-      const { sessionId, consoleId, addedSeconds, addedPrice, paymentMethod = 'cash', playerName } = body;
+      const { sessionId, consoleId, addedSeconds, addedPrice, paymentMethod = 'cash', playerName, mutationId } = body;
+
+      if (mutationId) {
+        const replayedOrder = await prisma.order.findUnique({
+          where: { clientRef: String(mutationId) },
+        });
+        if (replayedOrder) {
+          return NextResponse.json({ success: true, mutationId, replayed: true, orderId: replayedOrder.id });
+        }
+      }
 
       const result = await prisma.$transaction(async (tx) => {
         const session = await tx.gameSession.findFirst({
@@ -437,6 +446,7 @@ export async function POST(req: NextRequest) {
         if (addedPrice && addedPrice > 0) {
           const order = await tx.order.create({
             data: {
+              clientRef: mutationId ? String(mutationId) : null,
               userId: session.userId || null,
               totalAmount: addedPrice,
               paymentMethod,
@@ -552,12 +562,23 @@ export async function POST(req: NextRequest) {
 
     // E. Start Postpaid / Pay-As-You-Play Session
     if (action === 'START_POSTPAID') {
-      const { consoleId, guestName, userId, extraControllers = 0 } = body;
+      const { consoleId, guestName, userId, extraControllers = 0, mutationId } = body;
+
+      if (mutationId) {
+        const replayedSession = await prisma.gameSession.findUnique({
+          where: { clientRef: String(mutationId) },
+        });
+        if (replayedSession) {
+          return NextResponse.json({ success: true, mutationId, replayed: true, session: replayedSession });
+        }
+      }
+
       const now = new Date();
       const openEndTime = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
       const session = await prisma.gameSession.create({
         data: {
+          clientRef: mutationId ? String(mutationId) : null,
           consoleId,
           guestName: guestName || 'Guest',
           userId: userId || null,
@@ -574,7 +595,17 @@ export async function POST(req: NextRequest) {
 
     // F. Settle & End Postpaid Session
     if (action === 'SETTLE_POSTPAID') {
-      const { sessionId, totalAmount, paymentMethod = 'cash', items = [] } = body;
+      const { sessionId, totalAmount, paymentMethod = 'cash', items = [], mutationId } = body;
+
+      if (mutationId) {
+        const replayedOrder = await prisma.order.findUnique({
+          where: { clientRef: String(mutationId) },
+        });
+        if (replayedOrder) {
+          return NextResponse.json({ success: true, mutationId, replayed: true, order: replayedOrder });
+        }
+      }
+
       const now = new Date();
 
       const session = await prisma.gameSession.findUnique({
@@ -600,6 +631,7 @@ export async function POST(req: NextRequest) {
         // 2. Create Order
         const order = await tx.order.create({
           data: {
+            clientRef: mutationId ? String(mutationId) : null,
             userId: session.userId || null,
             totalAmount: grandTotal,
             paymentMethod,

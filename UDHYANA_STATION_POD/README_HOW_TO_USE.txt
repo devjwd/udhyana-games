@@ -24,7 +24,7 @@ STEP 2: RUN THE SETUP ON THE NEC VERSAPRO TABLET
 STEP 3: SELECT THE STATION NUMBER
 ------------------------------------------------------------------------
 The installer will automatically:
-  1. Detect the server IP from "server_ip.txt" (192.168.1.28)
+  1. Detect the server IP from "server_ip.txt" or the local LAN automatically
   2. Prevent the tablet from sleeping or turning off the screen (24/7 Kiosk)
   3. Scan and re-enable the touch screen digitizer hardware
   4. Turn up the chime volume to 85%

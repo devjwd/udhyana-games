@@ -57,6 +57,7 @@ next-env.d.ts
 # electron
 /dist-electron/
 /release/
+/Udhyana Reception Folder/
 *.exe
 
 # ide

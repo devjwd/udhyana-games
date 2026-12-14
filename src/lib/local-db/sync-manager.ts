@@ -114,9 +114,6 @@ class SyncManager {
     await this.notify();
 
     try {
-      // 0. Clean up stale mutations older than 24 hours
-      await this.cleanupStaleMutations();
-
       // 1. Push local mutations
       await this.pushPendingMutations();
 
@@ -134,22 +131,6 @@ class SyncManager {
     }
   }
 
-  private async cleanupStaleMutations(): Promise<void> {
-    const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
-    const stale = await localDb.syncQueue
-      .where('status')
-      .equals('PENDING')
-      .filter((m) => new Date(m.createdAt).getTime() < oneDayAgo)
-      .toArray();
-
-    for (const m of stale) {
-      await localDb.syncQueue.update(m.id, {
-        status: 'DEAD',
-        lastError: 'Expired: mutation pending for more than 24 hours without sync.',
-      });
-    }
-  }
-
   private async pushPendingMutations(): Promise<void> {
     const pendingMutations = await localDb.syncQueue
       .where('status')
@@ -160,16 +141,6 @@ class SyncManager {
 
     for (const mutation of pendingMutations) {
       const nextAttempts = mutation.attempts + 1;
-      
-      // If mutation exceeded maximum retry threshold, move to DEAD queue
-      if (nextAttempts > 5) {
-        await localDb.syncQueue.update(mutation.id, {
-          status: 'DEAD',
-          attempts: nextAttempts,
-          lastError: 'Exceeded maximum retry limit (5 attempts). Moved to dead-letter queue.',
-        });
-        continue;
-      }
 
       try {
         await localDb.syncQueue.update(mutation.id, { status: 'SYNCING', attempts: nextAttempts });
@@ -198,10 +169,10 @@ class SyncManager {
             break;
           }
 
-          // If other 4xx client/payload error, don't block subsequent mutations — mark DEAD
+          // Keep rejected mutations retryable until the staff or server-side payload issue is resolved.
           if (res.status >= 400 && res.status < 500) {
             await localDb.syncQueue.update(mutation.id, {
-              status: 'DEAD',
+              status: 'PENDING',
               lastError: `Rejected by server (${res.status}): ${errorMsg}`,
             });
             continue;
@@ -217,7 +188,7 @@ class SyncManager {
         console.error(`[SyncManager] Failed to sync mutation ${mutation.id}:`, error);
         
         await localDb.syncQueue.update(mutation.id, {
-          status: nextAttempts >= 5 ? 'DEAD' : 'PENDING',
+          status: 'PENDING',
           lastError: message,
         });
 
@@ -241,9 +212,11 @@ class SyncManager {
 
     // Cache remote state into local database
     if (data.consoles) {
+      await localDb.consoles.clear();
       await localDb.consoles.bulkPut(data.consoles);
     }
     if (data.snacks) {
+      await localDb.snacks.clear();
       await localDb.snacks.bulkPut(data.snacks);
     }
     if (data.activeSessions) {
@@ -267,9 +240,11 @@ class SyncManager {
         synced: true,
         updatedAt: new Date().toISOString(),
       }));
+      await localDb.gameSessions.clear();
       await localDb.gameSessions.bulkPut(sessionsToPut);
     }
     if (data.bookings) {
+      await localDb.bookings.clear();
       await localDb.bookings.bulkPut(data.bookings);
     }
     if (data.waitlist) {
@@ -287,6 +262,7 @@ class SyncManager {
         createdAt: new Date(w.createdAt).toISOString(),
         synced: true,
       }));
+      await localDb.waitlist.clear();
       await localDb.waitlist.bulkPut(waitlistToPut);
     }
   }

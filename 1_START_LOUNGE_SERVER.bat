@@ -17,6 +17,29 @@ echo       UDHYANA GAMES -- MAIN SERVER & POD USB PREPARATION
 echo ================================================================
 echo.
 
+where node >nul 2>&1
+if %errorlevel% neq 0 (
+    color 0C
+    echo [ERROR] Node.js is not available on PATH.
+    echo Install Node.js 20 LTS, reopen the terminal, and run this launcher again.
+    pause
+    exit /b 1
+)
+
+where npm >nul 2>&1
+if %errorlevel% neq 0 (
+    color 0C
+    echo [ERROR] npm is not available on PATH.
+    pause
+    exit /b 1
+)
+
+if not exist "%~dp0package.json" (
+    echo [ERROR] package.json not found beside this launcher.
+    pause
+    exit /b 1
+)
+
 :: 1. Open Windows Firewall Port 3000 so Pods can connect
 echo [1/4] Ensuring Windows Firewall allows Pod connections on Port 3000...
 netsh advfirewall firewall show rule name="Udhyana Lounge Port 3000" >nul 2>&1
@@ -28,15 +51,16 @@ if %errorlevel% neq 0 (
 )
 echo.
 
-:: 2. Auto-Detect Local IPv4 Address
+:: 2. Auto-Detect a reachable LAN IPv4 Address
 echo [2/4] Detecting your Local Wi-Fi / LAN IP Address...
-for /f "tokens=4" %%a in ('route print ^| findstr "0.0.0.0.*0.0.0.0"') do (
-    set SERVER_IP=%%a
-)
+for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' -and $_.PrefixOrigin -ne 'WellKnown' } | Sort-Object InterfaceMetric,IPAddress | Select-Object -First 1; if ($ip) { $ip.IPAddress }"`) do set SERVER_IP=%%a
 
-:: Fallback IP detection via PowerShell if needed
-if "%SERVER_IP%"=="" (
-    for /f %%a in ('powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.IPAddress -notlike '169.254*' }).IPAddress[0]"') do set SERVER_IP=%%a
+if "!SERVER_IP!"=="" (
+    color 0C
+    echo [ERROR] No LAN IPv4 address was detected.
+    echo Connect the reception PC to the lounge network and run this launcher again.
+    pause
+    exit /b 1
 )
 
 echo       - Detected Main Server IP: %SERVER_IP%
@@ -86,4 +110,6 @@ echo.
 echo Starting Udhyana Games Server on http://%SERVER_IP%:3000 ...
 echo.
 pause
+cd /d "%~dp0"
+set HOST=0.0.0.0
 npm run dev

@@ -89,6 +89,8 @@ export interface SyncMutation {
     | 'START_POSTPAID_SESSION'
     | 'SETTLE_POSTPAID_SESSION'
     | 'EXTEND_SESSION' 
+    | 'PAUSE_SESSION'
+    | 'RESUME_SESSION'
     | 'END_SESSION' 
     | 'CREATE_ORDER' 
     | 'ADD_WAITLIST' 

@@ -583,6 +583,23 @@ export default function ReceptionPortal() {
       }
       await fetchLiveDashboardData();
     } catch (err: unknown) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const isNetworkErr = err instanceof TypeError || (err instanceof Error && (err.message.includes('fetch') || err.message.includes('network') || err.message.includes('Failed to fetch')));
+      if (isOffline || isNetworkErr) {
+        try {
+          const { syncManager } = await import('@/lib/local-db/sync-manager');
+          await syncManager.enqueue(s.status === 'PAUSED' ? 'RESUME_SESSION' : 'PAUSE_SESSION', {
+            sessionId: s.id,
+            consoleId: s.consoleId,
+            remainingSeconds: rem,
+          });
+          toast.success(`Network offline — pause state saved locally for ${s.console.hardwareTitle}.`, { icon: '💾', duration: 5000 });
+          await fetchLiveDashboardData();
+          return;
+        } catch (queueErr) {
+          console.error('Failed to queue offline pause/resume:', queueErr);
+        }
+      }
       const message = err instanceof Error ? err.message : 'Failed to toggle session state.';
       toast.error(message);
     }
@@ -599,6 +616,19 @@ export default function ReceptionPortal() {
         toast.success(isExpired ? 'Session completed & checked out.' : 'Session ended.');
         await fetchLiveDashboardData();
       } catch (err: unknown) {
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+        const isNetworkErr = err instanceof TypeError || (err instanceof Error && (err.message.includes('fetch') || err.message.includes('network') || err.message.includes('Failed to fetch')));
+        if (isOffline || isNetworkErr) {
+          try {
+            const { syncManager } = await import('@/lib/local-db/sync-manager');
+            await syncManager.enqueue('END_SESSION', { sessionId });
+            toast.success('Network offline — session end saved locally.', { icon: '💾', duration: 5000 });
+            await fetchLiveDashboardData();
+            return;
+          } catch (queueErr) {
+            console.error('Failed to queue offline session end:', queueErr);
+          }
+        }
         const message = err instanceof Error ? err.message : 'Failed to end session.';
         toast.error(message);
       }
@@ -635,6 +665,28 @@ export default function ReceptionPortal() {
       setAddTimeModalSession(null);
       await fetchLiveDashboardData();
     } catch (err: unknown) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const isNetworkErr = err instanceof TypeError || (err instanceof Error && (err.message.includes('fetch') || err.message.includes('network') || err.message.includes('Failed to fetch')));
+      if (isOffline || isNetworkErr) {
+        try {
+          const { syncManager } = await import('@/lib/local-db/sync-manager');
+          const existingSession = dbSessions.find((item) => item.id === sessionId);
+          const currentEndTime = existingSession ? new Date(existingSession.endTime).getTime() : Date.now();
+          await syncManager.enqueue('EXTEND_SESSION', {
+            sessionId,
+            newEndTime: new Date(Math.max(currentEndTime, Date.now()) + additionalSeconds * 1000).toISOString(),
+            additionalAmount: amount,
+            paymentMethod,
+            itemName: 'Session Extension',
+          });
+          toast.success('Network offline — time extension saved locally.', { icon: '💾', duration: 5000 });
+          setAddTimeModalSession(null);
+          await fetchLiveDashboardData();
+          return;
+        } catch (queueErr) {
+          console.error('Failed to queue offline session extension:', queueErr);
+        }
+      }
       const message = err instanceof Error ? err.message : 'Failed to extend session.';
       toast.error(message);
     }
@@ -681,6 +733,24 @@ export default function ReceptionPortal() {
       toast.success(`Open session ACTIVE for ${params.guestName}! Timer running.`, { id: 'start-postpaid' });
       await fetchLiveDashboardData();
     } catch (err: unknown) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const isNetworkErr = err instanceof TypeError || (err instanceof Error && (err.message.includes('fetch') || err.message.includes('network') || err.message.includes('Failed to fetch')));
+      if (isOffline || isNetworkErr) {
+        try {
+          const { syncManager } = await import('@/lib/local-db/sync-manager');
+          await syncManager.enqueue('START_POSTPAID_SESSION', {
+            consoleId: params.consoleId,
+            guestName: params.guestName,
+            userId: params.userId,
+            extraControllers: params.extraControllers || 0,
+          });
+          toast.success(`Network offline — open session saved locally for ${params.guestName}!`, { id: 'start-postpaid', icon: '💾', duration: 5000 });
+          await fetchLiveDashboardData();
+          return;
+        } catch (queueErr) {
+          console.error('Failed to queue offline postpaid session:', queueErr);
+        }
+      }
       const message = err instanceof Error ? err.message : 'Failed to start postpaid session.';
       toast.error(message, { id: 'start-postpaid' });
       throw err;

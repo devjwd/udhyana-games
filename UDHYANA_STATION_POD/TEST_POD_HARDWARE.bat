@@ -8,7 +8,10 @@ if exist "%~dp0server_ip.txt" (
     set /p SERVER_IP=<"%~dp0server_ip.txt"
     set SERVER_IP=!SERVER_IP: =!
 )
-if "%SERVER_IP%"=="" set SERVER_IP=192.168.1.28
+if "%SERVER_IP%"=="" (
+    for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' } | Sort-Object InterfaceMetric,IPAddress | Select-Object -First 1; if ($ip) { $ip.IPAddress }"`) do set SERVER_IP=%%i
+)
+if "%SERVER_IP%"=="" set /p SERVER_IP="Enter Reception PC IP Address: "
 
 echo ================================================================
 echo        UDHYANA GAMES -- NEC VERSAPRO HARDWARE DIAGNOSTICS

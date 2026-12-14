@@ -1,10 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="app-loading">
 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Udhyana Games — Reception Desk</title>
+  <style>
+    html.app-loading {
+      visibility: hidden;
+    }
+  </style>
   <link rel="stylesheet" href="style.css">
   <link
     href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&display=swap"
@@ -23,7 +28,7 @@
       </div>
 
       <nav class="sidebar-nav">
-        <button class="nav-item active" data-tab="register">
+        <button class="nav-item" data-tab="register">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 5v14M5 12h14" />
           </svg>
@@ -113,7 +118,7 @@
       </header>
 
       <!-- View 1: New Order / POS -->
-      <section class="view-panel active" id="view-register">
+      <section class="view-panel" id="view-register">
         <div class="pos-layout">
           <!-- Column 1: Station & Player Registration -->
           <div class="panel-card flex-2">

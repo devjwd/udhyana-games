@@ -6,7 +6,8 @@
   },
   "files": [
     "electron/**/*",
-    "local_database/**/*",
+    "local_database/README.md",
+    "local_database/*.example.json",
     "package.json",
     "reception-config.json",
     "node_modules/pg/**/*",

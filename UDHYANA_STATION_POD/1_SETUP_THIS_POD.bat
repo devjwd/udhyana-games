@@ -25,12 +25,14 @@ if exist "%~dp0server_ip.txt" (
 )
 
 if "%SERVER_IP%"=="" (
-    for /f "tokens=3" %%i in ('route print ^| findstr "\<0.0.0.0\>"') do (
-        set GATEWAY_IP=%%i
-    )
+    for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' } | Sort-Object InterfaceMetric,IPAddress | Select-Object -First 1; if ($ip) { $ip.IPAddress }"`) do set SERVER_IP=%%i
     echo  Could not read server_ip.txt automatically.
-    set /p SERVER_IP=" Enter Reception PC IP Address (e.g. 192.168.1.28): "
-    if "!SERVER_IP!"=="" set SERVER_IP=!GATEWAY_IP!
+    if "!SERVER_IP!"=="" set /p SERVER_IP=" Enter Reception PC IP Address (e.g. 192.168.1.28): "
+    if "!SERVER_IP!"=="" (
+        echo [ERROR] Server IP is required.
+        pause
+        exit /b 1
+    )
 ) else (
     echo [1/5] Server IP detected from USB: %SERVER_IP%
 )
@@ -103,7 +105,8 @@ if "%STATION_ID%"=="" (
     set STATION_LABEL=Station 1 (PS5)
 )
 
-set TARGET_URL=http://%SERVER_IP%:3000/station/%STATION_ID%
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "[uri]::EscapeDataString('%STATION_ID%')"` ) do set ENCODED_STATION_ID=%%i
+set TARGET_URL=http://%SERVER_IP%:3000/station/%ENCODED_STATION_ID%
 
 echo.
 echo [5/5] Creating Windows Startup Auto-Boot Kiosk...

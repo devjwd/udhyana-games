@@ -8,7 +8,12 @@ if exist "%~dp0server_ip.txt" (
     set /p SERVER_IP=<"%~dp0server_ip.txt"
     set SERVER_IP=!SERVER_IP: =!
 )
-if "%SERVER_IP%"=="" set SERVER_IP=192.168.1.28
+if "%SERVER_IP%"=="" (
+    for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' } | Sort-Object InterfaceMetric,IPAddress | Select-Object -First 1; if ($ip) { $ip.IPAddress }"`) do set SERVER_IP=%%i
+)
+if "%SERVER_IP%"=="" (
+    set /p SERVER_IP="Enter Reception PC IP Address: "
+)
 
 echo ================================================================
 echo             TEST LAUNCH UDHYANA STATION POD
@@ -30,7 +35,8 @@ if "%TEST_CHOICE%"=="3" set STATION_ID=Xbox series X(2)
 if "%TEST_CHOICE%"=="4" set STATION_ID=steerin wheel + ps4
 if "%STATION_ID%"=="" set STATION_ID=PS5
 
-set TARGET_URL=http://%SERVER_IP%:3000/station/%STATION_ID%
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "[uri]::EscapeDataString('%STATION_ID%')"` ) do set ENCODED_STATION_ID=%%i
+set TARGET_URL=http://%SERVER_IP%:3000/station/%ENCODED_STATION_ID%
 
 set BROWSER_PATH=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 if not exist "%BROWSER_PATH%" set BROWSER_PATH=C:\Program Files\Microsoft\Edge\Application\msedge.exe

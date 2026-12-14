@@ -105,10 +105,12 @@ let state = {
   selectedControllersCount: 0,
   baseRate: 300,
   ctrlRate: 100,
-  adminPin: (typeof localStorage !== 'undefined' ? localStorage.getItem('udhyana_admin_pin') : null) || '',
+  adminPin: '',
   isAdminUnlocked: false,
   shiftStartTime: Date.now(),
 };
+let isStateLoaded = false;
+let requestedTabDuringStateLoad = null;
 
 // Sound Alert for Expired Station
 function playExpireChime() {
@@ -130,46 +132,124 @@ function playExpireChime() {
   }
 }
 
-// Local Storage Persistence
-function loadState() {
+// Reception state is persisted by Electron in reception-data.json.
+async function loadState() {
   // Clear legacy v4 key if present
   try {
     localStorage.removeItem('udhyana_terminal_v4');
   } catch {}
 
-  const saved = localStorage.getItem('udhyana_terminal_v5');
-  if (saved) {
-    try {
-      const parsed = JSON.parse(saved);
-      state = { ...state, ...parsed };
-    } catch (e) {
-      console.error('Error loading state:', e);
+  try {
+    let savedState = await window.terminalAPI?.loadAppState?.();
+    const hasElectronState = Boolean(savedState);
+    if (!savedState) {
+      const saved = localStorage.getItem('udhyana_terminal_v5');
+      savedState = saved ? JSON.parse(saved) : null;
+      if (savedState && !savedState.adminPin) {
+        savedState.adminPin = localStorage.getItem('udhyana_admin_pin') || '';
+      }
     }
+    if (!savedState && window.terminalAPI?.loadLocalState) {
+      const snapshot = await window.terminalAPI.loadLocalState();
+      if (snapshot) {
+        const asTimestamp = (value) => {
+          if (typeof value === 'number') return value;
+          const parsed = new Date(value).getTime();
+          return Number.isFinite(parsed) ? parsed : Date.now();
+        };
+        const activeSessions = {};
+        const snapshotSessions = Array.isArray(snapshot.activeSessions)
+          ? snapshot.activeSessions
+          : Object.entries(snapshot.activeSessions || {}).map(([consoleId, session]) => ({ consoleId, ...session }));
+        snapshotSessions.forEach((session) => {
+          if (!session.consoleId) return;
+          activeSessions[session.consoleId] = {
+            id: session.id || session.sessionId,
+            playerName: session.playerName || session.guestName || 'Guest',
+            phone: session.phone,
+            userId: session.userId,
+            startTime: asTimestamp(session.startTime),
+            endTime: asTimestamp(session.endTime),
+            isPaused: session.isPaused || session.status === 'PAUSED',
+            pausedRemainingMs: session.pausedRemainingMs || (session.pausedRemainingSeconds || 0) * 1000,
+          };
+        });
+        savedState = {
+          consoles: Array.isArray(snapshot.consoles) ? snapshot.consoles.map((consoleInfo) => ({
+            ...consoleInfo,
+            name: consoleInfo.name || consoleInfo.hardwareTitle || consoleInfo.id,
+            rate: consoleInfo.rate ?? consoleInfo.hourlyRate,
+            games: consoleInfo.games || [],
+          })) : undefined,
+          snacks: Array.isArray(snapshot.snacks) ? snapshot.snacks : undefined,
+          members: Array.isArray(snapshot.members) ? snapshot.members.map((member) => ({
+            ...member,
+            name: member.name || member.fullName || member.username || '',
+          })).filter((member) => member.name) : [],
+          activeSessions,
+          upcomingBookings: snapshot.upcomingBookings || snapshot.bookings || [],
+          baseRate: snapshot.baseRate || snapshot.pricing?.baseRate,
+          ctrlRate: snapshot.extraControllerRate || snapshot.pricing?.extraControllerRate,
+        };
+      }
+    }
+    if (savedState && typeof savedState === 'object') {
+      state = { ...state, ...savedState };
+    }
+    if (!Array.isArray(state.offlineQueue)) state.offlineQueue = [];
+    if (!Array.isArray(state.members)) state.members = [];
+    if (!Array.isArray(state.consoles)) state.consoles = [...DEFAULT_CONSOLES];
+    if (!Array.isArray(state.snacks)) state.snacks = [...DEFAULT_SNACKS];
+    if (!state.activeSessions || typeof state.activeSessions !== 'object') state.activeSessions = {};
+    const validTabs = ['register', 'monitor', 'waitlist', 'history', 'tv-display', 'tv-control', 'pod-simulator', 'admin'];
+    if (!validTabs.includes(state.activeTab)) state.activeTab = 'register';
+    if (!hasElectronState && window.terminalAPI?.saveAppState) {
+      if (await saveState()) {
+        localStorage.removeItem('udhyana_terminal_v5');
+        localStorage.removeItem('udhyana_admin_pin');
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load local reception data:', err);
   }
 
-  // Ensure state uses the correct 4 stations
-  if (state.consoles && Array.isArray(state.consoles)) {
-    const hasLegacy = state.consoles.some(c => (c.id || '').startsWith('ps5-') || (c.id || '').startsWith('pc-'));
-    if (hasLegacy || state.consoles.length !== 4) {
-      state.consoles = [...DEFAULT_CONSOLES];
-    }
+  if (requestedTabDuringStateLoad) {
+    state.activeTab = requestedTabDuringStateLoad;
   }
+  isStateLoaded = true;
+
+  // Keep saved stations authoritative. The cloud catalog can add or remove stations.
 }
 
 function saveState() {
-  localStorage.setItem('udhyana_terminal_v5', JSON.stringify({
+  const savedState = {
     consoles: state.consoles,
     snacks: state.snacks,
+    activeTab: state.activeTab,
     activeSessions: state.activeSessions,
     waitlist: state.waitlist,
     history: state.history,
     sales: state.sales,
     members: state.members,
+    upcomingBookings: state.upcomingBookings,
+    offlineQueue: state.offlineQueue,
     baseRate: state.baseRate,
     ctrlRate: state.ctrlRate,
     adminPin: state.adminPin,
     shiftStartTime: state.shiftStartTime,
-  }));
+  };
+  if (window.terminalAPI?.saveAppState) {
+    return window.terminalAPI.saveAppState(savedState).then((success) => {
+      if (!success) throw new Error('Electron did not persist reception state.');
+      return true;
+    }).catch((err) => {
+      console.error('Failed to save local reception data:', err);
+      return false;
+    });
+  } else {
+    localStorage.setItem('udhyana_terminal_v5', JSON.stringify(savedState));
+    return Promise.resolve(true);
+  }
 }
 
 // Live Clock
@@ -540,14 +620,18 @@ window.togglePauseSession = function(consoleId) {
     session.isPaused = true;
     session.pausedRemainingMs = Math.max(0, session.endTime - Date.now());
     if (window.terminalAPI?.sessionAction) {
-      window.terminalAPI.sessionAction('PAUSE', { consoleId, remainingSeconds: Math.floor(session.pausedRemainingMs / 1000) });
+      window.terminalAPI.sessionAction('PAUSE', { consoleId, remainingSeconds: Math.floor(session.pausedRemainingMs / 1000) }).catch(() => {
+        queueOfflineMutation('PAUSE', { consoleId, remainingSeconds: Math.floor(session.pausedRemainingMs / 1000) });
+      });
     }
   } else {
     // Resume session
     session.isPaused = false;
     session.endTime = Date.now() + (session.pausedRemainingMs || 0);
     if (window.terminalAPI?.sessionAction) {
-      window.terminalAPI.sessionAction('RESUME', { consoleId });
+      window.terminalAPI.sessionAction('RESUME', { consoleId }).catch(() => {
+        queueOfflineMutation('RESUME', { consoleId });
+      });
     }
     delete session.pausedRemainingMs;
   }
@@ -679,6 +763,23 @@ async function handleMemberSearch(query) {
       const res = await window.terminalAPI.searchMembers(query);
       if (res && res.success && res.members) {
         cloudMatches = res.members;
+        const cachedMembers = new Map(state.members.map((member) => [member.id || `${member.name}:${member.phone || ''}`, member]));
+        cloudMatches.forEach((member) => {
+          const name = member.fullName || member.username;
+          if (!name) return;
+          const cached = {
+            id: member.id,
+            name,
+            username: member.username,
+            phone: member.phone,
+            rank: member.rank || 'Rookie',
+            loyaltyPoints: member.loyaltyPoints || 0,
+            playtimeHours: member.playtimeHours || 0,
+          };
+          cachedMembers.set(cached.id || `${cached.name}:${cached.phone || ''}`, cached);
+        });
+        state.members = [...cachedMembers.values()];
+        saveState();
         setCloudStatus(true);
       }
     } catch (err) {
@@ -1057,9 +1158,7 @@ document.getElementById('admin-pin-submit-btn').onclick = () => {
       return;
     }
     state.adminPin = entered;
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('udhyana_admin_pin', entered);
-    }
+    saveState();
     alert('Master Terminal PIN set successfully!');
   }
 
@@ -1675,7 +1774,16 @@ document.getElementById('confirm-extend-btn').onclick = () => {
       addedPrice,
       paymentMethod: 'cash',
       playerName: session.playerName,
-    }).catch(err => console.warn('[Extend Sync] Failed, queued locally:', err));
+    }).catch(err => {
+      console.warn('[Extend Sync] Failed, queued locally:', err);
+      queueOfflineMutation('EXTEND', {
+        consoleId: extendingConsoleId,
+        addedSeconds: extendHours * 3600,
+        addedPrice,
+        paymentMethod: 'cash',
+        playerName: session.playerName,
+      });
+    });
   }
 
   document.getElementById('extend-modal').classList.remove('active');
@@ -1711,7 +1819,10 @@ window.endSession = function(consoleId) {
   if (confirm('End this gaming session early? Station will become free.')) {
     delete state.activeSessions[consoleId];
     if (window.terminalAPI?.sessionAction) {
-      window.terminalAPI.sessionAction('END', { consoleId }).catch(err => console.warn('[End Sync] Failed:', err));
+      window.terminalAPI.sessionAction('END', { consoleId }).catch(err => {
+        console.warn('[End Sync] Failed:', err);
+        queueOfflineMutation('END', { consoleId });
+      });
     }
     saveState();
     renderConsolesSelector();
@@ -1807,7 +1918,11 @@ function switchTab(tabId) {
     if (!checkAdminAuth()) return;
   }
 
+  if (!isStateLoaded) {
+    requestedTabDuringStateLoad = tabId;
+  }
   state.activeTab = tabId;
+  saveState();
   document.querySelectorAll('.nav-item').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tabId);
   });
@@ -1902,7 +2017,13 @@ setInterval(() => {
 
 function queueOfflineMutation(action, payload) {
   if (!state.offlineQueue) state.offlineQueue = [];
-  state.offlineQueue.push({ action, payload, timestamp: Date.now() });
+  const mutationId = 'off_' + Date.now() + '_' + Math.random().toString(36).substr(2, 7);
+  state.offlineQueue.push({
+    action,
+    mutationId,
+    payload: { ...payload, mutationId },
+    timestamp: Date.now()
+  });
   saveState();
 }
 
@@ -1911,22 +2032,31 @@ async function flushOfflineQueue() {
   if (!window.terminalAPI) return;
 
   const queueCopy = [...state.offlineQueue];
-  state.offlineQueue = [];
-  saveState();
-
-  for (const item of queueCopy) {
+  const completedIds = new Set();
+  for (const [index, item] of queueCopy.entries()) {
     try {
+      let result;
       if (item.action === 'CHECKOUT' && window.terminalAPI.checkoutOrder) {
-        await window.terminalAPI.checkoutOrder(item.payload);
+        result = await window.terminalAPI.checkoutOrder(item.payload);
       } else if (window.terminalAPI.sessionAction) {
-        await window.terminalAPI.sessionAction(item.action, item.payload);
+        result = await window.terminalAPI.sessionAction(item.action, item.payload);
       }
+      if (!result?.success && !result?.queuedInLocalDb) {
+        throw new Error(result?.error || `Mutation ${item.mutationId || item.action} was not accepted.`);
+      }
+      completedIds.add(item.mutationId);
     } catch (err) {
       console.warn('[Offline Queue] Retrying failed item later:', err);
-      state.offlineQueue.push(item);
-      saveState();
+      state.offlineQueue = [
+        ...queueCopy.slice(index),
+        ...state.offlineQueue.filter((queued) => !queueCopy.some((candidate) => candidate.mutationId === queued.mutationId)),
+      ];
       break;
     }
+  }
+  if (completedIds.size > 0) {
+    state.offlineQueue = state.offlineQueue.filter((item) => !completedIds.has(item.mutationId));
+    saveState();
   }
 }
 
@@ -1939,7 +2069,7 @@ async function syncWithCloudDatabase() {
       setCloudStatus(true);
 
       // Consoles from cloud: live DB is the source of truth
-      if (data.consoles && data.consoles.length > 0) {
+      if (Array.isArray(data.consoles)) {
         state.consoles = data.consoles.map(dc => ({
           id: dc.id,
           name: dc.name,
@@ -1951,7 +2081,7 @@ async function syncWithCloudDatabase() {
       }
 
       // Snacks from cloud: live DB is the source of truth
-      if (data.snacks && data.snacks.length > 0) {
+      if (Array.isArray(data.snacks)) {
         state.snacks = data.snacks.map(s => ({ id: s.id, name: s.name, price: s.price }));
         saveState();
         renderSnacks();
@@ -1961,7 +2091,7 @@ async function syncWithCloudDatabase() {
       }
 
       // Active sessions from cloud: sync station occupancy and pause states
-      if (data.activeSessions) {
+      if (Array.isArray(data.activeSessions) && state.offlineQueue.length === 0) {
         const syncedSessions = {};
         data.activeSessions.forEach(s => {
           syncedSessions[s.consoleId] = {
@@ -1981,8 +2111,8 @@ async function syncWithCloudDatabase() {
       }
 
       // Rates from cloud
-      if (data.baseRate) state.baseRate = data.baseRate;
-      if (data.extraControllerRate) state.ctrlRate = data.extraControllerRate;
+      if (Number.isFinite(data.baseRate)) state.baseRate = data.baseRate;
+      if (Number.isFinite(data.extraControllerRate)) state.ctrlRate = data.extraControllerRate;
 
       // Online bookings from website
       if (data.upcomingBookings) {
@@ -1990,7 +2120,8 @@ async function syncWithCloudDatabase() {
       }
 
       // Flush offline queue if pending
-      flushOfflineQueue();
+      await flushOfflineQueue();
+      saveState();
 
       const activeEl = document.activeElement;
       const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
@@ -2048,17 +2179,25 @@ document.querySelectorAll('.modal-overlay').forEach(overlay => {
 });
 
 // Init
-loadState();
-renderConsolesSelector();
-renderSnacks();
-renderCart();
-renderStationsMonitor();
-renderWaitlist();
-renderHistory();
+async function initializeReception() {
+  await loadState();
+  renderConsolesSelector();
+  renderSnacks();
+  renderCart();
+  renderStationsMonitor();
+  renderWaitlist();
+  renderHistory();
+  switchTab(state.activeTab);
+  document.documentElement.classList.remove('app-loading');
 
-// Background Cloud Synchronization
-syncWithCloudDatabase();
-setInterval(syncWithCloudDatabase, 10000);
+  syncWithCloudDatabase();
+  setInterval(syncWithCloudDatabase, 10000);
+}
+
+initializeReception().catch((err) => {
+  console.error('Failed to initialize reception:', err);
+  document.documentElement.classList.remove('app-loading');
+});
 
 // =========================================================
 // SMART TV TEST & CONTROLLER (OFFLINE DESKTOP)
@@ -2143,7 +2282,7 @@ async function saveStationTvSettings(stationId) {
     }
 
     if (res?.success) {
-      addTvLog('success', `[${stationId}] ✅ Network settings saved to local_database/tv_config.json`);
+      addTvLog('success', `[${stationId}] ✅ TV settings saved to local reception data.`);
       showNotification(`Saved network settings for ${stationId}`, 'success');
       const cached = tvConfigsCache.find((c) => c.stationId === stationId);
       if (cached) {
@@ -2179,7 +2318,7 @@ async function renderTvControlView() {
     tvConfigsCache = configs;
 
     if (!configs.length) {
-      grid.innerHTML = '<p style="color: var(--text-muted); padding: 20px;">No Smart TVs configured in local_database/tv_config.json</p>';
+      grid.innerHTML = '<p style="color: var(--text-muted); padding: 20px;">No Smart TVs configured in local reception data.</p>';
       return;
     }
 

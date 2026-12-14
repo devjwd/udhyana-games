@@ -45,7 +45,16 @@ function ensureFilesExist() {
 
 export type OfflineAction = {
   id: string;
-  type: 'session_start' | 'session_end' | 'order_create' | 'snack_sale' | 'add_time' | 'customer_create';
+  type:
+    | 'session_start'
+    | 'session_end'
+    | 'order_create'
+    | 'snack_sale'
+    | 'add_time'
+    | 'customer_create'
+    | 'session_action'
+    | 'settle_postpaid'
+    | 'CHECKOUT';
   payload: Record<string, unknown>;
   timestamp: string;
 };
@@ -126,8 +135,14 @@ export async function drainOfflineQueue(): Promise<{ processed: number; errors: 
           paymentMethod?: string;
         };
         const { consoleId, userId, guestName, startTime, endTime, totalPaid, paymentMethod } = payload;
+        const replayed = await prisma.gameSession.findUnique({ where: { clientRef: action.id } });
+        if (replayed) {
+          processed++;
+          continue;
+        }
         await prisma.gameSession.create({
           data: {
+            clientRef: action.id,
             consoleId,
             userId: userId || null,
             guestName: guestName || null,
@@ -140,6 +155,7 @@ export async function drainOfflineQueue(): Promise<{ processed: number; errors: 
         if (totalPaid && totalPaid > 0) {
           await prisma.order.create({
             data: {
+              clientRef: `${action.id}:order`,
               userId: userId || null,
               totalAmount: totalPaid,
               paymentMethod: paymentMethod || 'cash',
@@ -200,6 +216,73 @@ export async function drainOfflineQueue(): Promise<{ processed: number; errors: 
             data: { endTime: newEndTime }
           });
         }
+      } else if (action.type === 'session_action') {
+        const payload = action.payload as {
+          action?: 'PAUSE' | 'RESUME';
+          consoleId: string;
+          remainingSeconds?: number;
+        };
+        if (payload.action === 'PAUSE') {
+          await prisma.gameSession.updateMany({
+            where: { consoleId: payload.consoleId, status: 'ACTIVE' },
+            data: { status: 'PAUSED', pausedRemainingSeconds: Number(payload.remainingSeconds) || 60 }
+          });
+        } else if (payload.action === 'RESUME') {
+          const active = await prisma.gameSession.findFirst({
+            where: { consoleId: payload.consoleId, status: 'PAUSED' }
+          });
+          if (active) {
+            const seconds = active.pausedRemainingSeconds || 60;
+            await prisma.gameSession.update({
+              where: { id: active.id },
+              data: { status: 'ACTIVE', endTime: new Date(Date.now() + seconds * 1000), pausedRemainingSeconds: 0 }
+            });
+          }
+        }
+      } else if (action.type === 'settle_postpaid') {
+        const payload = action.payload as {
+          sessionId?: string;
+          consoleId?: string;
+          totalAmount?: number | string;
+          paymentMethod?: string;
+          items?: Array<{ name?: string; price?: number | string; quantity?: number; type?: string }>;
+        };
+        const replayedOrder = await prisma.order.findUnique({ where: { clientRef: action.id } });
+        if (replayedOrder) {
+          processed++;
+          continue;
+        }
+        await prisma.$transaction(async (tx) => {
+          const session = await tx.gameSession.findFirst({
+            where: {
+              ...(payload.sessionId ? { id: payload.sessionId } : {}),
+              ...(payload.consoleId ? { consoleId: payload.consoleId } : {}),
+              status: { in: ['ACTIVE', 'PAUSED'] }
+            }
+          });
+          if (!session) throw new Error('Postpaid session not found.');
+          await tx.gameSession.update({
+            where: { id: session.id },
+            data: { status: 'COMPLETED', checkedOutAt: new Date(), endTime: new Date() }
+          });
+          await tx.order.create({
+            data: {
+              clientRef: action.id,
+              userId: session.userId,
+              totalAmount: Number(payload.totalAmount) || 0,
+              paymentMethod: payload.paymentMethod || 'cash',
+              status: 'COMPLETED',
+              items: {
+                create: (payload.items || []).map((item) => ({
+                  name: item.name || 'Session Charge',
+                  price: Number(item.price) || 0,
+                  quantity: Number(item.quantity) || 1,
+                  type: item.type || 'session'
+                }))
+              }
+            }
+          });
+        });
       }
       processed++;
     } catch (err) {
@@ -245,7 +328,6 @@ export async function syncLocalWithCloud(): Promise<{
       prisma.gameSession.findMany({
         where: {
           status: { in: ['ACTIVE', 'PAUSED'] },
-          endTime: { gt: new Date(Date.now() - 24 * 3600 * 1000) }
         },
         include: { console: true }
       }),
