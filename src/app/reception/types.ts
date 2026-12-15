@@ -63,6 +63,7 @@ export interface SnackItem {
 
 export interface CartItem {
   id: string;
+  snackId?: string;
   type: 'session' | 'snack' | 'waitlist';
   name: string;
   price: number;

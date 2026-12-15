@@ -20,6 +20,11 @@ contextBridge.exposeInMainWorld('terminalAPI', {
   saveLocalState: (data) => ipcRenderer.invoke('terminal:save-local-state', data),
   loadAppState: () => ipcRenderer.invoke('terminal:load-app-state'),
   saveAppState: (data) => ipcRenderer.invoke('terminal:save-app-state', data),
+  onTvStateUpdate: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('tv:state-updated', handler);
+    return () => ipcRenderer.removeListener('tv:state-updated', handler);
+  },
 });
 
 contextBridge.exposeInMainWorld('tvAPI', {

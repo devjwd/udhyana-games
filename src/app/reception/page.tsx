@@ -366,6 +366,7 @@ export default function ReceptionPortal() {
   const handleAddSnackToCart = (snack: SnackItem) => {
     const newItem: CartItem = {
       id: `${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      snackId: snack.id,
       type: 'snack',
       name: snack.name,
       price: snack.price
@@ -412,7 +413,7 @@ export default function ReceptionPortal() {
       name: item.name,
       price: item.price,
       type: item.type,
-      id: item.id,
+      id: item.type === 'snack' ? (item.snackId || item.id) : item.id,
       quantity: 1
     }));
 

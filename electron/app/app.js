@@ -77,9 +77,26 @@ const DEFAULT_SNACKS = [
   { id: 'snack-2', name: 'Sting / Monster Energy', price: 250 },
   { id: 'snack-3', name: 'Coca-Cola / Sprite (345ml)', price: 150 },
   { id: 'snack-4', name: 'Lays / Kurkure Chips', price: 200 },
-  { id: 'snack-5', name: 'Dairy Milk / KitKat', price: 300 },
+  { id: 'snack-5', name: 'Dairy Milk / KitKat Bar', price: 300 },
   { id: 'snack-6', name: 'Mineral Water (500ml)', price: 100 },
 ];
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function hashPin(pin) {
+  const data = new TextEncoder().encode(String(pin));
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 // App State
 let state = {
@@ -222,6 +239,7 @@ async function loadState() {
 }
 
 function saveState() {
+  if (!isStateLoaded) return Promise.resolve(false);
   const savedState = {
     consoles: state.consoles,
     snacks: state.snacks,
@@ -373,8 +391,8 @@ function renderSnacks() {
     div.type = 'button';
     div.className = 'cafe-item-btn';
     div.innerHTML = `
-      <span class="cafe-name">${snack.name}</span>
-      <span class="cafe-price">PKR ${snack.price}</span>
+      <span class="cafe-name">${escapeHtml(snack.name)}</span>
+      <span class="cafe-price">PKR ${escapeHtml(snack.price)}</span>
     `;
     div.onclick = () => addToCart({ type: 'snack', id: snack.id, name: snack.name, price: snack.price });
     container.appendChild(div);
@@ -404,11 +422,11 @@ function renderCart() {
     row.className = 'cart-row-item';
     row.innerHTML = `
       <div>
-        <div class="cart-row-title">${item.name}</div>
-        ${item.sub ? `<div class="cart-row-sub">${item.sub}</div>` : ''}
+        <div class="cart-row-title">${escapeHtml(item.name)}</div>
+        ${item.sub ? `<div class="cart-row-sub">${escapeHtml(item.sub)}</div>` : ''}
       </div>
       <div style="display: flex; align-items: center;">
-        <span class="cart-row-price">PKR ${item.price}</span>
+        <span class="cart-row-price">PKR ${escapeHtml(item.price)}</span>
         <button class="cart-remove-btn" onclick="removeFromCart(${index})">×</button>
       </div>
     `;
@@ -441,13 +459,13 @@ function renderStationsMonitor() {
     if (!session) {
       const upcomingBooking = (state.upcomingBookings || []).find(b => b.consoleId === c.id || b.consoleName === c.name);
       const bookingBadge = upcomingBooking
-        ? `<div class="station-reserved-badge">📅 Res: ${upcomingBooking.playerName} (${new Date(upcomingBooking.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})</div>`
+        ? `<div class="station-reserved-badge">📅 Res: ${escapeHtml(upcomingBooking.playerName)} (${escapeHtml(new Date(upcomingBooking.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))})</div>`
         : '';
 
       tile.className = 'station-tile';
       tile.innerHTML = `
         <div class="station-tile-header">
-          <span class="station-tile-title">${c.name}</span>
+          <span class="station-tile-title">${escapeHtml(c.name)}</span>
           <span class="badge-tag tag-avail">Available</span>
         </div>
         <div class="station-timer-screen">
@@ -516,7 +534,7 @@ function renderStationsMonitor() {
       tile.className = `station-tile ${tileStatus}`;
       tile.innerHTML = `
         <div class="station-tile-header">
-          <span class="station-tile-title">${c.name}</span>
+          <span class="station-tile-title">${escapeHtml(c.name)}</span>
           <span class="badge-tag ${badgeClass}">${badgeText}</span>
         </div>
         <div class="station-timer-screen">
@@ -527,7 +545,7 @@ function renderStationsMonitor() {
         </div>
         <div class="station-player-meta">
           <span class="player-meta-lbl">${remainingSec === 0 && !session.isPaused ? 'Expired Player' : 'Player'}</span>
-          <span class="player-meta-name">${session.playerName} ${session.controllers > 0 ? `(+${session.controllers} Ctrl)` : ''}</span>
+          <span class="player-meta-name">${escapeHtml(session.playerName)} ${session.controllers > 0 ? `(+${escapeHtml(session.controllers)} Ctrl)` : ''}</span>
         </div>
         <div class="station-tile-actions">
           <button class="btn btn-primary btn-sm" onclick="openExtendModal('${c.id}')">+ Add Time</button>
@@ -686,8 +704,26 @@ document.getElementById('confirm-transfer-btn').onclick = () => {
   const destConsole = state.consoles.find(c => c.id === destConsoleId);
 
   // Move session to destination
+  const fromConsoleId = transferringFromConsoleId;
   state.activeSessions[destConsoleId] = { ...session };
-  delete state.activeSessions[transferringFromConsoleId];
+  delete state.activeSessions[fromConsoleId];
+
+  if (window.terminalAPI?.sessionAction) {
+    window.terminalAPI.sessionAction('TRANSFER', {
+      fromConsoleId,
+      toConsoleId: destConsoleId,
+    }).then((res) => {
+      if (res && res.isOffline) {
+        setCloudStatus(false);
+      } else if (res && res.success) {
+        setCloudStatus(true);
+      }
+    }).catch((err) => {
+      console.warn('[Transfer Sync] Failed, queued locally:', err);
+      setCloudStatus(false);
+      queueOfflineMutation('TRANSFER', { fromConsoleId, toConsoleId: destConsoleId });
+    });
+  }
 
   state.history.unshift({
     time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -1143,10 +1179,11 @@ function closeAdminPinModal() {
   if (modal) modal.classList.remove('active');
 }
 
-document.getElementById('admin-pin-submit-btn').onclick = () => {
+document.getElementById('admin-pin-submit-btn').onclick = async () => {
   const input = document.getElementById('admin-pin-input');
   const err = document.getElementById('pin-error-msg');
   const entered = input.value.trim();
+  const enteredHash = await hashPin(entered);
 
   // If no PIN is configured on this terminal yet, allow configuring the new master PIN
   if (!state.adminPin) {
@@ -1157,12 +1194,19 @@ document.getElementById('admin-pin-submit-btn').onclick = () => {
       }
       return;
     }
-    state.adminPin = entered;
+    state.adminPin = enteredHash;
     saveState();
     alert('Master Terminal PIN set successfully!');
   }
 
-  if (entered === state.adminPin) {
+  // Support migrating legacy plaintext PINs seamlessly
+  const isLegacyPlaintextMatch = state.adminPin.length < 64 && entered === state.adminPin;
+  if (isLegacyPlaintextMatch) {
+    state.adminPin = enteredHash;
+    saveState();
+  }
+
+  if (enteredHash === state.adminPin || isLegacyPlaintextMatch) {
     state.isAdminUnlocked = true;
     closeAdminPinModal();
     document.getElementById('admin-lock-badge').textContent = '🔓';
@@ -1574,12 +1618,14 @@ document.getElementById('checkout-btn').onclick = () => {
   // Prepare Cloud Payload
   const orderPayload = {
     cartItems: state.cart.map(c => ({
+      id: c.id,
       name: c.name,
       price: c.price,
       type: c.type || 'session',
       quantity: 1,
     })),
     totalAmount: finalTotal,
+    discountPercent: state.discountPercent,
     paymentMethod: state.paymentMethod,
     sessionData: cloudSessionData,
     walkInName: cloudSessionData[0]?.playerName || null,
@@ -1590,12 +1636,15 @@ document.getElementById('checkout-btn').onclick = () => {
   // Commit to Cloud Database in real time
   if (window.terminalAPI?.checkoutOrder) {
     window.terminalAPI.checkoutOrder(orderPayload).then((res) => {
-      if (res && res.success) {
+      if (res && res.success && !res.isOffline) {
         setCloudStatus(true);
         console.log('[Cloud DB] Order synced to Supabase successfully:', res);
         if (res.updatedProfile) {
           console.log(`[Loyalty] Updated member profile: ${res.updatedProfile.loyaltyPoints} pts, Rank: ${res.updatedProfile.rank}`);
         }
+      } else if (res && res.isOffline) {
+        setCloudStatus(false);
+        console.warn('[Cloud DB] Offline mode — order queued in local reception database.');
       } else {
         console.warn('[Cloud DB] Sync failed or offline. Queued for background sync:', res?.error);
         setCloudStatus(false);
@@ -1915,14 +1964,22 @@ document.getElementById('clear-cart-btn').onclick = () => {
 // Tab Switcher
 function switchTab(tabId) {
   if (tabId === 'admin') {
-    if (!checkAdminAuth()) return;
+    if (!checkAdminAuth()) {
+      const hasActivePanel = Boolean(document.querySelector('.view-panel.active'));
+      if (!hasActivePanel) {
+        switchTab('register');
+      }
+      return;
+    }
   }
 
   if (!isStateLoaded) {
     requestedTabDuringStateLoad = tabId;
   }
   state.activeTab = tabId;
-  saveState();
+  if (isStateLoaded) {
+    saveState();
+  }
   document.querySelectorAll('.nav-item').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tabId);
   });
@@ -2066,7 +2123,8 @@ async function syncWithCloudDatabase() {
   try {
     const data = await window.terminalAPI.fetchLiveState();
     if (data && data.success) {
-      setCloudStatus(true);
+      const isLiveOnline = !data.isOffline;
+      setCloudStatus(isLiveOnline);
 
       // Consoles from cloud: live DB is the source of truth
       if (Array.isArray(data.consoles)) {
@@ -2090,8 +2148,8 @@ async function syncWithCloudDatabase() {
         }
       }
 
-      // Active sessions from cloud: sync station occupancy and pause states
-      if (Array.isArray(data.activeSessions) && state.offlineQueue.length === 0) {
+      // Active sessions from cloud: only overwrite when truly online and no pending offline mutations exist
+      if (isLiveOnline && !data.hasPendingOfflineQueue && Array.isArray(data.activeSessions) && state.offlineQueue.length === 0) {
         const syncedSessions = {};
         data.activeSessions.forEach(s => {
           syncedSessions[s.consoleId] = {

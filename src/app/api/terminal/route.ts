@@ -87,8 +87,8 @@ export async function GET(req: NextRequest) {
         prisma.settings.findUnique({ where: { key: 'extraControllerRate' } }),
       ]);
 
-      const baseRate = baseRateSetting ? parseInt(baseRateSetting.value, 10) : 1000;
-      const extraControllerRate = extraRateSetting ? parseInt(extraRateSetting.value, 10) : 200;
+      const baseRate = baseRateSetting ? parseInt(baseRateSetting.value, 10) : 300;
+      const extraControllerRate = extraRateSetting ? parseInt(extraRateSetting.value, 10) : 100;
 
       return NextResponse.json({
         success: true,
@@ -218,6 +218,7 @@ export async function POST(req: NextRequest) {
       'PAUSE',
       'RESUME',
       'END',
+      'TRANSFER',
       'START_POSTPAID',
       'SETTLE_POSTPAID',
     ]);
@@ -234,8 +235,11 @@ export async function POST(req: NextRequest) {
         walkInName,
         walkInPhone,
         userId: providedUserId,
+        discountPercent = 0,
         mutationId,
       } = body;
+
+      const clampedDiscount = Math.min(100, Math.max(0, Number(discountPercent) || 0));
 
       if (mutationId) {
         const replayedOrder = await prisma.order.findUnique({ where: { clientRef: String(mutationId) } });
@@ -264,6 +268,49 @@ export async function POST(req: NextRequest) {
         }
 
         const now = new Date();
+
+        // 0. Expire finished non-postpaid sessions & check for station conflicts
+        await tx.gameSession.updateMany({
+          where: {
+            status: 'ACTIVE',
+            billingType: { not: 'POSTPAID' },
+            endTime: { lte: now },
+          },
+          data: { status: 'COMPLETED', checkedOutAt: now },
+        });
+
+        if (sessionData.length > 0) {
+          const consoleIds = sessionData.map((s: { consoleId: string }) => String(s.consoleId));
+          const maxDuration = Math.max(...sessionData.map((s: { durationSeconds?: number; durationHours?: number }) => Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600));
+          const maxEndTime = new Date(now.getTime() + maxDuration * 1000);
+
+          const [occupiedSessions, overlappingBookings] = await Promise.all([
+            tx.gameSession.findMany({
+              where: {
+                consoleId: { in: consoleIds },
+                status: { in: ['ACTIVE', 'PAUSED'] },
+                OR: [{ endTime: { gt: now } }, { billingType: 'POSTPAID' }],
+              },
+              select: { consoleId: true, endTime: true },
+            }),
+            tx.booking.findMany({
+              where: {
+                consoleId: { in: consoleIds },
+                status: 'CONFIRMED',
+                startTime: { lt: maxEndTime },
+                endTime: { gt: now },
+              },
+              select: { consoleId: true, startTime: true },
+            }),
+          ]);
+
+          if (occupiedSessions.length > 0) {
+            throw new Error(`Station ${occupiedSessions[0].consoleId} is currently occupied.`);
+          }
+          if (overlappingBookings.length > 0) {
+            throw new Error(`Station ${overlappingBookings[0].consoleId} has an overlapping confirmed booking.`);
+          }
+        }
 
         // 1. Reprice Order & Line Items on the server
         const baseRate = await getBaseHourlyRate();
@@ -313,7 +360,8 @@ export async function POST(req: NextRequest) {
           (sum, item) => sum + item.price * item.quantity,
           0
         ) * 100) / 100;
-        const finalAmount = calculatedSum;
+        const discountAmount = Math.round(calculatedSum * (clampedDiscount / 100));
+        const finalAmount = Math.max(0, Math.round((calculatedSum - discountAmount) * 100) / 100);
 
         const order = await tx.order.create({
           data: {
@@ -352,7 +400,9 @@ export async function POST(req: NextRequest) {
         if (userId) {
           const { spendPerPoint } = await getLoyaltyRates();
           const pointsEarned = Math.floor(finalAmount / spendPerPoint);
-          const hoursAdded = Math.max(1, Math.round(sessionData.reduce((acc: number, s: { durationHours?: number; durationSeconds?: number }) => acc + (s.durationHours || (s.durationSeconds ? s.durationSeconds / 3600 : 1)), 0)));
+          const hoursAdded = sessionData.length > 0
+            ? Math.max(1, Math.round(sessionData.reduce((acc: number, s: { durationHours?: number; durationSeconds?: number }) => acc + (s.durationHours || (s.durationSeconds ? s.durationSeconds / 3600 : 1)), 0)))
+            : 0;
 
           const updatedUser = await tx.user.update({
             where: { id: userId },
@@ -560,6 +610,47 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, sessionId: session.id });
     }
 
+    // D2. Transfer Session to Another Station
+    if (action === 'TRANSFER') {
+      const { sessionId, fromConsoleId, toConsoleId } = body;
+      if (!toConsoleId) {
+        return NextResponse.json({ success: false, error: 'Destination consoleId is required.' }, { status: 400 });
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        const now = new Date();
+        const sourceSession = await tx.gameSession.findFirst({
+          where: {
+            OR: [
+              ...(sessionId ? [{ id: String(sessionId) }] : []),
+              ...(fromConsoleId ? [{ consoleId: String(fromConsoleId), status: { in: ['ACTIVE', 'PAUSED'] } }] : []),
+            ],
+          },
+        });
+        if (!sourceSession) throw new Error('Active session not found to transfer.');
+
+        const destConsole = await tx.console.findUnique({ where: { id: String(toConsoleId) } });
+        if (!destConsole) throw new Error('Destination station not found.');
+
+        const destOccupied = await tx.gameSession.findFirst({
+          where: {
+            consoleId: String(toConsoleId),
+            status: { in: ['ACTIVE', 'PAUSED'] },
+            OR: [{ endTime: { gt: now } }, { billingType: 'POSTPAID' }],
+          },
+        });
+        if (destOccupied) throw new Error('Destination station is already occupied.');
+
+        const updated = await tx.gameSession.update({
+          where: { id: sourceSession.id },
+          data: { consoleId: String(toConsoleId) },
+        });
+        return { sessionId: updated.id, consoleId: updated.consoleId };
+      });
+
+      return NextResponse.json({ success: true, ...result });
+    }
+
     // E. Start Postpaid / Pay-As-You-Play Session
     if (action === 'START_POSTPAID') {
       const { consoleId, guestName, userId, extraControllers = 0, mutationId } = body;
@@ -575,6 +666,17 @@ export async function POST(req: NextRequest) {
 
       const now = new Date();
       const openEndTime = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+      const occupied = await prisma.gameSession.findFirst({
+        where: {
+          consoleId: String(consoleId),
+          status: { in: ['ACTIVE', 'PAUSED'] },
+          OR: [{ endTime: { gt: now } }, { billingType: 'POSTPAID' }],
+        },
+      });
+      if (occupied) {
+        throw new Error(`Station ${consoleId} is currently occupied.`);
+      }
 
       const session = await prisma.gameSession.create({
         data: {

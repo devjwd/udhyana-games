@@ -6,6 +6,11 @@ const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 app.disableHardwareAcceleration();
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+
+function generateId(prefix) {
+  return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+}
 const DEFAULT_APP_USER_DATA_DIR = app.getPath('userData');
 const LEGACY_APP_USER_DATA_DIR = path.join(app.getPath('appData'), 'Udhyana Games Reception');
 const PORTABLE_FOLDER_DIR = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
@@ -182,6 +187,13 @@ ipcMain.handle('open-tv-screen', async () => {
     title: 'Udhyana Games — Live Station Arena & Entrance Display',
     backgroundColor: '#08090d',
     autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      spellcheck: false,
+    },
   });
 
   tvWindow.loadFile(tvHtmlPath);
@@ -421,6 +433,32 @@ function appendToOfflineQueue(action) {
   }
 }
 
+async function awardDirectDbLoyaltyPoints(client, { userId, amount, sessionCount = 0, durationHours = 0, orderId, description }) {
+  if (!userId) return null;
+  const pts = Math.floor(Math.max(0, Number(amount) || 0) / 10);
+  const curUserRes = await client.query('SELECT "lifetimeEarnedXP", "loyaltyPoints" FROM "User" WHERE id = $1', [userId]);
+  const currentLifetime = curUserRes.rows[0] ? (curUserRes.rows[0].lifetimeEarnedXP || curUserRes.rows[0].loyaltyPoints || 0) : 0;
+  const newLifetime = currentLifetime + pts;
+
+  let newRank = 'Rookie';
+  if (newLifetime >= 1000) newRank = 'Elite';
+  else if (newLifetime >= 500) newRank = 'Pro';
+  else if (newLifetime >= 100) newRank = 'Regular';
+
+  const uRes = await client.query(
+    'UPDATE "User" SET "loyaltyPoints" = COALESCE("loyaltyPoints", 0) + $1, "lifetimeEarnedXP" = $2, rank = $3, "sessionsCount" = COALESCE("sessionsCount", 0) + $4, "playtimeHours" = COALESCE("playtimeHours", 0) + $5, "lastActivityAt" = NOW() WHERE id = $6 RETURNING "loyaltyPoints", "lifetimeEarnedXP", rank, "playtimeHours"',
+    [pts, newLifetime, newRank, sessionCount, durationHours, userId]
+  );
+
+  if (pts > 0) {
+    await client.query(
+      'INSERT INTO "LoyaltyTransaction" (id, "userId", amount, type, description, "balanceAfter", "orderId", "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())',
+      [generateId('lt'), userId, pts, 'EARNED_SPEND', `${description} (+${pts} XP)`, uRes.rows[0]?.loyaltyPoints || pts, orderId || null]
+    );
+  }
+  return uRes.rows[0] || null;
+}
+
 async function flushOfflineQueueIfOnline() {
   try {
     const pool = getDirectDbPool();
@@ -446,11 +484,15 @@ async function flushOfflineQueueIfOnline() {
 
         if (apiAction) {
           try {
+            const payloadToSend = { ...(item.payload || {}) };
+            if (apiAction === 'EXTEND' && !payloadToSend.addedSeconds && payloadToSend.additionalSeconds) {
+              payloadToSend.addedSeconds = payloadToSend.additionalSeconds;
+            }
             const apiResult = await callTerminalApi('/api/terminal', {
               method: 'POST',
               body: JSON.stringify({
                 action: apiAction,
-                ...(item.payload || {}),
+                ...payloadToSend,
                 mutationId,
               }),
             });
@@ -474,32 +516,51 @@ async function flushOfflineQueueIfOnline() {
             );
             if (replayed.rows.length > 0) continue;
           }
-          const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+          const orderId = generateId('ord');
           const orderCreated = item.payload?.createdAt ? new Date(item.payload.createdAt) : new Date(item.timestamp || Date.now());
-
-          await pool.query(
-            'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7)',
-            [orderId, mutationId ? String(mutationId) : null, userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED', orderCreated]
-          );
-          for (const it of (cartItems || [])) {
-            const itemId = 'item_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-            await pool.query(
-              'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
-              [itemId, orderId, it.name || 'Order Item', Number(it.price) || 0, it.type || 'session', Number(it.quantity) || 1]
+          const client = await pool.connect();
+          try {
+            await client.query('BEGIN');
+            await client.query(
+              'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7)',
+              [orderId, mutationId ? String(mutationId) : null, userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED', orderCreated]
             );
-          }
-          for (const [sessionIndex, s] of sessionData.entries()) {
-            const sessId = 'sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-            const sessStart = s.startTime ? new Date(s.startTime) : orderCreated;
-            const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
-            const sessEnd = s.endTime ? new Date(s.endTime) : new Date(sessStart.getTime() + durSec * 1000);
-            const isStillActive = sessEnd.getTime() > Date.now();
-            const sessStatus = isStillActive ? 'ACTIVE' : 'COMPLETED';
+            for (const it of (cartItems || [])) {
+              await client.query(
+                'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
+                [generateId('item'), orderId, it.name || 'Order Item', Number(it.price) || 0, it.type || 'session', Number(it.quantity) || 1]
+              );
+            }
+            for (const [sessionIndex, s] of sessionData.entries()) {
+              const sessId = generateId('sess');
+              const sessStart = s.startTime ? new Date(s.startTime) : orderCreated;
+              const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
+              const sessEnd = s.endTime ? new Date(s.endTime) : new Date(sessStart.getTime() + durSec * 1000);
+              const isStillActive = sessEnd.getTime() > Date.now();
+              const sessStatus = isStillActive ? 'ACTIVE' : 'COMPLETED';
 
-            await pool.query(
-              'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "checkedOutAt") VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)',
-              [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', sessStart, sessEnd, sessStatus, userId || null, isStillActive ? null : sessEnd]
-            );
+              await client.query(
+                'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "checkedOutAt") VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)',
+                [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', sessStart, sessEnd, sessStatus, userId || null, isStillActive ? null : sessEnd]
+              );
+            }
+            const totalDurationHours = sessionData.length > 0
+              ? Math.max(1, Math.round(sessionData.reduce((acc, s) => acc + (Number(s.durationHours) || (Number(s.durationSeconds) ? Number(s.durationSeconds) / 3600 : 1)), 0)))
+              : 0;
+            await awardDirectDbLoyaltyPoints(client, {
+              userId,
+              amount: Number(totalAmount) || 0,
+              sessionCount: sessionData.length,
+              durationHours: totalDurationHours,
+              orderId,
+              description: 'Offline Sync Checkout',
+            });
+            await client.query('COMMIT');
+          } catch (checkoutErr) {
+            await client.query('ROLLBACK');
+            throw checkoutErr;
+          } finally {
+            client.release();
           }
         } else if (item.type === 'session_end') {
           const { consoleId, endedAt } = item.payload || {};
@@ -522,9 +583,23 @@ async function flushOfflineQueueIfOnline() {
               'UPDATE "GameSession" SET status = $1, "endTime" = NOW() + make_interval(secs => $2), "pausedRemainingSeconds" = 0 WHERE "consoleId" = $3 AND status = $4',
               ['ACTIVE', sec, consoleId, 'PAUSED']
             );
+          } else if (action === 'TRANSFER') {
+            const { fromConsoleId, toConsoleId } = item.payload || {};
+            if (fromConsoleId && toConsoleId) {
+              const destBusy = await pool.query(
+                'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+                [toConsoleId, 'ACTIVE', 'PAUSED']
+              );
+              if (destBusy.rows.length === 0) {
+                await pool.query(
+                  'UPDATE "GameSession" SET "consoleId" = $1 WHERE "consoleId" = $2 AND status IN ($3, $4)',
+                  [toConsoleId, fromConsoleId, 'ACTIVE', 'PAUSED']
+                );
+              }
+            }
           }
         } else if (item.type === 'add_time') {
-          const { consoleId, additionalSeconds, mutationId, addedPrice, additionalAmount, paymentMethod = 'cash', playerName } = item.payload || {};
+          const { consoleId, addedSeconds, additionalSeconds, mutationId, addedPrice, additionalAmount, paymentMethod = 'cash', playerName } = item.payload || {};
           if (item.mutationId) {
             const replayed = await pool.query(
               'SELECT id FROM "Order" WHERE "clientRef" = $1 LIMIT 1',
@@ -532,28 +607,59 @@ async function flushOfflineQueueIfOnline() {
             );
             if (replayed.rows.length > 0) continue;
           }
-          await pool.query(
-            'UPDATE "GameSession" SET "endTime" = "endTime" + make_interval(secs => $1) WHERE "consoleId" = $2 AND status IN (\'ACTIVE\', \'PAUSED\')',
-            [Number(additionalSeconds) || 0, consoleId]
+          const extSec = Number(addedSeconds ?? additionalSeconds) || 0;
+          const sessionResult = await pool.query(
+            'SELECT id, "userId", status FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) LIMIT 1',
+            [consoleId, 'ACTIVE', 'PAUSED']
           );
+          if (sessionResult.rows.length > 0) {
+            const targetSess = sessionResult.rows[0];
+            if (targetSess.status === 'PAUSED') {
+              await pool.query(
+                'UPDATE "GameSession" SET "pausedRemainingSeconds" = COALESCE("pausedRemainingSeconds", 0) + $1 WHERE id = $2',
+                [extSec, targetSess.id]
+              );
+            } else {
+              await pool.query(
+                'UPDATE "GameSession" SET "endTime" = GREATEST("endTime", NOW()) + make_interval(secs => $1) WHERE id = $2',
+                [extSec, targetSess.id]
+              );
+            }
+          }
           const extensionAmount = Number(addedPrice ?? additionalAmount) || 0;
           if (extensionAmount > 0) {
-            const sessionResult = await pool.query(
-              'SELECT "userId" FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) LIMIT 1',
-              [consoleId, 'ACTIVE', 'PAUSED']
-            );
-            const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-            await pool.query(
-              'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
-              [
+            const orderId = generateId('ord');
+            const client = await pool.connect();
+            try {
+              await client.query('BEGIN');
+              await client.query(
+                'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+                [
+                  orderId,
+                  item.mutationId ? String(item.mutationId) : (mutationId ? String(mutationId) : null),
+                  sessionResult.rows[0]?.userId || null,
+                  extensionAmount,
+                  paymentMethod,
+                  'COMPLETED'
+                ]
+              );
+              await client.query(
+                'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
+                [generateId('item'), orderId, `Time Extension (+${Math.round(extSec / 60)}m) - ${consoleId} (${playerName || 'Player'})`, extensionAmount, 'session', 1]
+              );
+              await awardDirectDbLoyaltyPoints(client, {
+                userId: sessionResult.rows[0]?.userId,
+                amount: extensionAmount,
                 orderId,
-                item.mutationId ? String(item.mutationId) : (mutationId ? String(mutationId) : null),
-                sessionResult.rows[0]?.userId || null,
-                extensionAmount,
-                paymentMethod,
-                'COMPLETED'
-              ]
-            );
+                description: 'Offline Sync Extension',
+              });
+              await client.query('COMMIT');
+            } catch (extErr) {
+              await client.query('ROLLBACK');
+              throw extErr;
+            } finally {
+              client.release();
+            }
           }
         } else if (item.type === 'settle_postpaid') {
           const { sessionId, consoleId, totalAmount, paymentMethod = 'cash', items = [] } = item.payload || {};
@@ -642,7 +748,11 @@ ipcMain.handle('terminal:save-app-state', (event, appState) => {
   if (!appState || typeof appState !== 'object' || Array.isArray(appState)) {
     throw new Error('Invalid reception app state.');
   }
-  return setReceptionSection('appState', appState);
+  const saved = setReceptionSection('appState', appState);
+  if (saved && tvWindow && !tvWindow.isDestroyed()) {
+    tvWindow.webContents.send('tv:state-updated', appState);
+  }
+  return saved;
 });
 
 ipcMain.handle('terminal:get-config', async () => {
@@ -688,7 +798,10 @@ ipcMain.handle('terminal:fetch-live', async () => {
     const liveData = await callTerminalApi('/api/terminal?action=catalog-and-live');
     if (liveData && liveData.success) {
       writeLocalTerminalState(liveData);
-      return liveData;
+      return {
+        ...liveData,
+        hasPendingOfflineQueue: getReceptionSection('offlineQueue', []).length > 0,
+      };
     }
   } catch (apiErr) {
     // 2. Direct Supabase DB Fallback
@@ -745,12 +858,20 @@ ipcMain.handle('terminal:fetch-live', async () => {
       };
 
       writeLocalTerminalState(liveResult);
-      return liveResult;
+      return {
+        ...liveResult,
+        hasPendingOfflineQueue: getReceptionSection('offlineQueue', []).length > 0,
+      };
     } catch (dbErr) {
       console.warn('[DB Error] Operating offline with the last saved terminal state.');
       const cached = readLocalTerminalState();
       if (cached) {
-        return { ...cached, isOffline: true, fromLocalDb: true };
+        return {
+          ...cached,
+          isOffline: true,
+          fromLocalDb: true,
+          hasPendingOfflineQueue: getReceptionSection('offlineQueue', []).length > 0,
+        };
       }
       return { success: false, isOffline: true, error: dbErr.message };
     }
@@ -796,22 +917,32 @@ ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
           }
         }
 
-        const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+        if (sessionData.length > 0) {
+          const consoleIds = sessionData.map((s) => String(s.consoleId));
+          const conflictRes = await client.query(
+            'SELECT "consoleId" FROM "GameSession" WHERE "consoleId" = ANY($1::text[]) AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+            [consoleIds, 'ACTIVE', 'PAUSED']
+          );
+          if (conflictRes.rows.length > 0) {
+            throw new Error(`Station ${conflictRes.rows[0].consoleId} is currently occupied.`);
+          }
+        }
+
+        const orderId = generateId('ord');
         await client.query(
           'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
           [orderId, mutationId ? String(mutationId) : null, userId || null, totalAmount, paymentMethod, 'COMPLETED']
         );
 
         for (const it of (cartItems || [])) {
-          const itemId = 'item_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
           await client.query(
             'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
-            [itemId, orderId, it.name, it.price, it.type || 'session', it.quantity || 1]
+            [generateId('item'), orderId, it.name, it.price, it.type || 'session', it.quantity || 1]
           );
         }
 
         for (const [sessionIndex, s] of sessionData.entries()) {
-          const sessId = 'sess_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+          const sessId = generateId('sess');
           const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
           await client.query(
             'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId") VALUES ($1, $2, $3, $4, NOW(), NOW() + make_interval(secs => $5), $6, 0, $7)',
@@ -821,33 +952,17 @@ ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
 
         let updatedProfile = null;
         if (userId) {
-          const pts = Math.floor(totalAmount / 10);
           const totalDurationHours = sessionData.length > 0
             ? Math.max(1, Math.round(sessionData.reduce((acc, s) => acc + (Number(s.durationHours) || (Number(s.durationSeconds) ? Number(s.durationSeconds) / 3600 : 1)), 0)))
             : 0;
-
-          const curUserRes = await client.query('SELECT "lifetimeEarnedXP", "loyaltyPoints" FROM "User" WHERE id = $1', [userId]);
-          const currentLifetime = curUserRes.rows[0] ? (curUserRes.rows[0].lifetimeEarnedXP || curUserRes.rows[0].loyaltyPoints || 0) : 0;
-          const newLifetime = currentLifetime + pts;
-
-          let newRank = 'Rookie';
-          if (newLifetime >= 1000) newRank = 'Elite';
-          else if (newLifetime >= 500) newRank = 'Pro';
-          else if (newLifetime >= 100) newRank = 'Regular';
-
-          const uRes = await client.query(
-            'UPDATE "User" SET "loyaltyPoints" = COALESCE("loyaltyPoints", 0) + $1, "lifetimeEarnedXP" = $2, rank = $3, "sessionsCount" = COALESCE("sessionsCount", 0) + $4, "playtimeHours" = COALESCE("playtimeHours", 0) + $5, "lastActivityAt" = NOW() WHERE id = $6 RETURNING "loyaltyPoints", "lifetimeEarnedXP", rank, "playtimeHours"',
-            [pts, newLifetime, newRank, sessionData.length, totalDurationHours, userId]
-          );
-          if (uRes.rows[0]) updatedProfile = uRes.rows[0];
-
-          if (pts > 0) {
-            const txId = 'lt_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-            await client.query(
-              'INSERT INTO "LoyaltyTransaction" (id, "userId", amount, type, description, "balanceAfter", "orderId", "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())',
-              [txId, userId, pts, 'EARNED_SPEND', `Desk Terminal Checkout (+${pts} XP)`, uRes.rows[0]?.loyaltyPoints || pts, orderId]
-            );
-          }
+          updatedProfile = await awardDirectDbLoyaltyPoints(client, {
+            userId,
+            amount: totalAmount,
+            sessionCount: sessionData.length,
+            durationHours: totalDurationHours,
+            orderId,
+            description: 'Desk Terminal Checkout',
+          });
         }
 
         await client.query('COMMIT');
@@ -927,16 +1042,55 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
         }
 
         if (Number(addedPrice) > 0) {
-          const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-          await pool.query(
-            'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
-            [orderId, mutationId ? String(mutationId) : null, session.userId || null, Number(addedPrice), paymentMethod, 'COMPLETED']
-          );
+          const orderId = generateId('ord');
+          const client = await pool.connect();
+          try {
+            await client.query('BEGIN');
+            await client.query(
+              'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
+              [orderId, mutationId ? String(mutationId) : null, session.userId || null, Number(addedPrice), paymentMethod, 'COMPLETED']
+            );
+            await client.query(
+              'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
+              [generateId('item'), orderId, `Time Extension (+${Math.round(seconds / 60)}m) - ${consoleId} (${playerName || 'Player'})`, Number(addedPrice), 'session', 1]
+            );
+            await awardDirectDbLoyaltyPoints(client, {
+              userId: session.userId,
+              amount: Number(addedPrice),
+              orderId,
+              description: 'Terminal Extension',
+            });
+            await client.query('COMMIT');
+          } catch (extErr) {
+            await client.query('ROLLBACK');
+            throw extErr;
+          } finally {
+            client.release();
+          }
         }
         return { success: true };
+      } else if (action === 'TRANSFER') {
+        const { fromConsoleId, toConsoleId } = payload;
+        if (!fromConsoleId || !toConsoleId) throw new Error('Source and destination consoleIds are required.');
+        const destOccupied = await pool.query(
+          'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+          [toConsoleId, 'ACTIVE', 'PAUSED']
+        );
+        if (destOccupied.rows.length > 0) throw new Error('Destination station is already occupied.');
+        const transferRes = await pool.query(
+          'UPDATE "GameSession" SET "consoleId" = $1 WHERE "consoleId" = $2 AND status IN ($3, $4) RETURNING id',
+          [toConsoleId, fromConsoleId, 'ACTIVE', 'PAUSED']
+        );
+        if (transferRes.rows.length === 0) throw new Error('Active session not found to transfer.');
+        return { success: true, sessionId: transferRes.rows[0].id };
       } else if (action === 'START_POSTPAID') {
         const { consoleId, guestName, userId, extraControllers } = payload;
-        const sId = 'sess_' + Date.now();
+        const occupied = await pool.query(
+          'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+          [consoleId, 'ACTIVE', 'PAUSED']
+        );
+        if (occupied.rows.length > 0) throw new Error(`Station ${consoleId} is currently occupied.`);
+        const sId = generateId('sess');
         await pool.query(
           'INSERT INTO "GameSession" (id, "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "billingType", "extraControllers", "userId") VALUES ($1, $2, $3, NOW(), NOW() + interval \'24 hours\', \'ACTIVE\', 0, \'POSTPAID\', $4, $5)',
           [sId, consoleId, guestName || 'Guest', Number(extraControllers) || 0, userId || null]
@@ -968,7 +1122,7 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
             'UPDATE "GameSession" SET status = $1, "checkedOutAt" = NOW(), "endTime" = NOW() WHERE id = $2',
             ['COMPLETED', session.id]
           );
-          const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+          const orderId = generateId('ord');
           await client.query(
             'INSERT INTO "Order" (id, "clientRef", "userId", "totalAmount", "paymentMethod", status, "createdAt") VALUES ($1, $2, $3, $4, $5, $6, NOW())',
             [orderId, mutationId ? String(mutationId) : null, session.userId || null, Number(totalAmount) || 0, paymentMethod, 'COMPLETED']
@@ -976,7 +1130,7 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
           for (const item of items) {
             await client.query(
               'INSERT INTO "OrderItem" (id, "orderId", name, price, type, quantity) VALUES ($1, $2, $3, $4, $5, $6)',
-              ['item_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), orderId, item.name || 'Session Charge', Number(item.price) || 0, item.type || 'session', Number(item.quantity) || 1]
+              [generateId('item'), orderId, item.name || 'Session Charge', Number(item.price) || 0, item.type || 'session', Number(item.quantity) || 1]
             );
           }
           await client.query('COMMIT');

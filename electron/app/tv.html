@@ -309,15 +309,32 @@
     setInterval(updateClock, 1000);
     updateClock();
 
-    function renderBoard() {
-      let state = {};
+    let latestAppState = null;
+
+    async function loadTvState() {
+      if (window.terminalAPI?.loadAppState) {
+        try {
+          const appState = await window.terminalAPI.loadAppState();
+          if (appState) {
+            latestAppState = appState;
+            return appState;
+          }
+        } catch (e) {
+          console.warn('Error loading Electron app state:', e);
+        }
+      }
       try {
         const saved = localStorage.getItem('udhyana_terminal_v5');
-        if (saved) state = JSON.parse(saved);
+        if (saved) return JSON.parse(saved);
       } catch (e) {
         console.warn('Error reading terminal state:', e);
       }
+      return latestAppState || {};
+    }
 
+    async function renderBoard(incomingState) {
+      const state = incomingState && typeof incomingState === 'object' ? incomingState : await loadTvState();
+      const stations = Array.isArray(state.consoles) && state.consoles.length > 0 ? state.consoles : STATIONS;
       const activeSessions = state.activeSessions || {};
       const container = document.getElementById('tv-stations-grid');
       if (!container) return;
@@ -326,7 +343,7 @@
       let availCount = 0;
       let playCount = 0;
 
-      const html = STATIONS.map(stn => {
+      const html = stations.map(stn => {
         const session = activeSessions[stn.id];
         let isOccupied = false;
         let isEndingSoon = false;
@@ -362,7 +379,8 @@
           availCount++;
         }
 
-        const gamesHtml = stn.games.slice(0, 5).map(g => `<span class="game-chip">${g}</span>`).join('');
+        const gamesList = Array.isArray(stn.games) ? stn.games : [];
+        const gamesHtml = gamesList.slice(0, 5).map(g => `<span class="game-chip">${g}</span>`).join('');
 
         return `
           <div class="station-tv-card ${cardClass}">
@@ -370,7 +388,7 @@
               <div class="stn-top">
                 <div>
                   <div class="stn-name">${stn.name}</div>
-                  <div class="stn-type">${stn.type}</div>
+                  <div class="stn-type">${stn.type || ''}</div>
                 </div>
                 <div>${statusBadge}</div>
               </div>
@@ -394,9 +412,16 @@
       document.getElementById('stat-playing').textContent = playCount;
     }
 
+    if (window.terminalAPI?.onTvStateUpdate) {
+      window.terminalAPI.onTvStateUpdate((updatedState) => {
+        latestAppState = updatedState;
+        renderBoard(updatedState);
+      });
+    }
+
     renderBoard();
-    setInterval(renderBoard, 1000);
-    window.addEventListener('storage', renderBoard);
+    setInterval(() => renderBoard(latestAppState), 1000);
+    window.addEventListener('storage', () => renderBoard());
 
     function toggleFullScreen() {
       if (!document.fullscreenElement) {
