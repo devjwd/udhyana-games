@@ -183,7 +183,7 @@ export default function StaffMobile() {
   return <div className={styles.shell}>
     <header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /><span>STAFF</span><button onClick={() => signOut({callbackUrl:'/staff-mobile'})} aria-label="Sign out">Sign out</button></header>
     <main>
-      {view!=='home'&&<><button className={styles.back} onClick={()=>setView(session&&['items','move','extend','checkout'].includes(view)?'session':'home')} aria-label="Back">←</button><h1>{title}</h1></>}
+      {view!=='home'&&<div className={styles.pageHeading}><button className={styles.back} onClick={()=>setView(session&&['items','move','extend','checkout'].includes(view)?'session':'home')} aria-label="Back"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h1>{title}</h1></div>}
       {error && <p className={styles.error} role="alert">{error} <button onClick={() => refresh().catch(e => setError(e.message))}>Retry</button></p>}
       {!live && <p>Connecting to Reception…</p>}
       {view === 'home' && live && <>
@@ -215,7 +215,7 @@ export default function StaffMobile() {
             <div className={styles.stationInfo}>
               <h3>{c.name}</h3>
               <div><b>{label}</b>
-                {s ? <span>{paused && timed && time(seconds) + ' · '}{s.playerName}</span>
+                {s ? <span className={styles.player}>{paused && timed && time(seconds) + ' · '}{s.playerName}</span>
                   : waiting ? <span>{waiting.name}</span> : free ? <span>{price(c.rate ?? live.baseRate)}/hr</span> : null}
               </div>
             </div>
@@ -236,12 +236,17 @@ export default function StaffMobile() {
           </button>
         </div>
       </>}
-      {view === 'tabs' && live && <>{live.activeSessions.length ? <div className={styles.card}>{live.activeSessions.map(s => <div className={styles.row} key={s.id}><div className={styles.grow}><b>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · {s.billingType === 'POSTPAID' ? 'Pay at checkout' : 'Paid at start'} · {s.status}</small></div><button onClick={()=>{setSelected(s.id);setView('session');}}>Open</button></div>)}</div> : <p>No active sessions.</p>}</>}
-      {view === 'bills' && live && <>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').length ? <div className={styles.card}>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').map(s=><div className={styles.row} key={s.id}><div className={styles.grow}><b>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · Open tab</small></div><button onClick={()=>{setDiscount(0);setTender('');setSelected(s.id);setView('checkout');}}>Collect</button></div>)}</div> : <p>No open tabs to settle.</p>}<button className={styles.secondary} onClick={()=>setView('receipts')}>View today’s receipts</button></>}
+      {view === 'tabs' && live && <>{live.activeSessions.length ? <div className={styles.card}>{live.activeSessions.map(s => <div className={styles.row} key={s.id}><div className={styles.grow}><b className={styles.player}>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · {s.billingType === 'POSTPAID' ? 'Pay at checkout' : 'Paid at start'} · {s.status}</small></div><button onClick={()=>{setSelected(s.id);setView('session');}}>Open</button></div>)}</div> : <p>No active sessions.</p>}</>}
+      {view === 'bills' && live && <>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').length ? <div className={styles.card}>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').map(s=><div className={styles.row} key={s.id}><div className={styles.grow}><b className={styles.player}>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · Open tab</small></div><button onClick={()=>{setDiscount(0);setTender('');setSelected(s.id);setView('checkout');}}>Collect</button></div>)}</div> : <p>No open tabs to settle.</p>}<button className={styles.secondary} onClick={()=>setView('receipts')}>View today’s receipts</button></>}
       {view === 'start' && station && live && <><div className={styles.card}><div className={styles.row}><b>{station.name}</b><span>{price(rate)}/hr</span></div></div><label>Player name</label><input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Walk-in" /><label>Phone · optional</label><input type="tel" value={phone} onChange={e=>setPhone(e.target.value)}/><label>Game</label><select value={game} onChange={e => setGame(e.target.value)}><option value="">Select game</option>{station.games.map(g => <option key={g}>{g}</option>)}</select><label>Payment timing</label><div className={styles.choices}><button className={payNow ? styles.active : ''} onClick={() => { setPayNow(true); if (!minutes) setMinutes(60); }}>Pay now</button><button className={!payNow ? styles.active : ''} onClick={() => { setPayNow(false); setMinutes(0); }}>Pay at checkout</button></div>{payNow && <><label>Duration</label><div className={styles.choices}>{[30,60,120,180,240].map(m => <button key={m} className={minutes === m ? styles.active : ''} onClick={() => setMinutes(m)}>{m < 60 ? m + ' min' : m / 60 + ' hr'}</button>)}</div></>}<label>Extra controllers</label><div className={styles.choices}>{[0,1,2,3].map(n => <button key={n} className={controllers === n ? styles.active : ''} onClick={() => setControllers(n)}>{n ? '+' + n : 'None'}</button>)}</div>{payNow && <><label>Method</label><div className={styles.choices}>{(['cash','card'] as const).map(m => <button key={m} className={method === m ? styles.active : ''} onClick={() => setMethod(m)}>{m}</button>)}</div></>}<p>{payNow ? price(amount) : 'Open session · final time billed at checkout'}</p><button className={styles.primary} disabled={busy||!available(station)} onClick={() => write(payNow ? { action:'CHECKOUT', mutationId:crypto.randomUUID(), cartItems:[{ type:'session', name:station.name + ' session', quantity:1 }], walkInPhone:phone,sessionData:[{ consoleId:station.id,gameTitle:game, playerName:name.trim() || 'Walk-in', durationSeconds:minutes*60, extraControllers:controllers }], walkInName:name.trim() || 'Walk-in', paymentMethod:method, totalAmount:amount } : { action:'START_POSTPAID', mutationId:crypto.randomUUID(), consoleId:station.id,gameTitle:game, guestName:name.trim() || 'Walk-in', extraControllers:controllers }, 'home')}>{busy ? 'Saving…' : payNow ? 'Record payment & start' : 'Start open session'}</button></>}
       {view==='session' && session && live && <>
         <div className={styles.hero}><div><small>{session.status==='PAUSED'?'PAUSED':post?'ELAPSED':'TIME LEFT'}</small><b>{stationName}</b></div><strong>{time(post?elapsed:remaining(session))}</strong></div>
-        <div className={styles.caption}><div>{session.playerName}<small>{post?'Pay at checkout':'Paid at start'} · {session.gameTitle}</small></div>
+        <div className={styles.caption}>
+          <div>
+            <h2>{session.playerName || 'Walk-in'}</h2>
+            <small data-due={post}>{post?'Pay at checkout':'Paid at start'}</small>
+            {session.gameTitle && <span>{session.gameTitle}</span>}
+          </div>
           <button className={styles.addons} onClick={()=>{setBasket(Object.fromEntries(session.addons.map(x=>[x.id,x.quantity])));setVersion(session.tabVersion);setView('items')}}>＋ Add-ons</button></div>
         {bill}
         <div className={styles.choices}>
@@ -252,7 +257,7 @@ export default function StaffMobile() {
         <button className={styles.primary} onClick={()=>{setDiscount(0);setTender('');setView('checkout')}}>End session →</button>
       </>}
       {view==='extend'&&session&&<>
-        <p>{stationName} · {session.playerName} · 30 min</p>{payment}
+        <p><b className={styles.player}>{session.playerName}</b> · {stationName} · 30 min</p>{payment}
         <button className={styles.primary} disabled={busy} onClick={()=>write({action:'EXTEND',sessionId:session.id,addedSeconds:1800,addedPrice:sessionRate/2,paymentMethod:method,mutationId:true},'session')}>Record {price(sessionRate/2)} & extend</button>
       </>}
       {view==='move'&&live&&session&&<>{live.consoles.filter(available).map(c=><button className={styles.secondary} disabled={busy} key={c.id} onClick={()=>write({action:'TRANSFER',sessionId:session.id,toConsoleId:c.id},'session')}>Move to {c.name} · {price(c.rate??live.baseRate)}/hr</button>)}{!live.consoles.some(available)&&<p>No available station.</p>}</>}
@@ -267,13 +272,13 @@ export default function StaffMobile() {
         {view==='items'&&session?.tabVersion!==version&&<p>Tab changed. Reopen add-ons.</p>}
       </>}
       {view==='checkout'&&session&&<>
-        <p>{stationName} · {session.playerName}</p>{bill}
+        <p><b className={styles.player}>{session.playerName}</b> · {stationName}</p>{bill}
         {subtotal>0&&<><label>Discount</label><div className={styles.choices}>{[0,10,20].map(n=><button key={n} className={discount===n?styles.active:''} onClick={()=>setDiscount(n)}>{n}%</button>)}</div>{payment}
         {method==='cash'&&<><label>Cash received</label><input type="number" min={0} value={tender} placeholder="Exact cash" onChange={e=>setTender(e.target.value)}/>{tender&&<p>{Number(tender)<due?'Short by ':'Change '}{price(Math.abs(Number(tender)-due))}</p>}</>}</>}
         <button className={styles.primary} disabled={busy||!!(due&&method==='cash'&&tender&&Number(tender)<due)} onClick={()=>write({action:'TAB_SETTLE',mutationId:true,sessionId:session.id,version:session.tabVersion,discount,paymentMethod:method,quotedTotal:due},subtotal?'receipts':'home')}>{due?'Record '+price(due)+' & end':'End paid session'}</button>
       </>}
       {['session','checkout','move','extend'].includes(view)&&!session&&<p>This session has closed. Check receipts before collecting payment.</p>}
-      {view === 'bookings' && live && <>{live.upcomingBookings.length ? <div className={styles.card}>{live.upcomingBookings.map(b => <div className={styles.row} key={b.id}><div className={styles.grow}><b>{b.playerName}</b><small>{live.consoles.find(c=>c.id===b.consoleId)?.name} · {new Date(b.startTime).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · {price(b.checkInTotal)}</small></div><button disabled={busy} onClick={() => confirm('Check in '+b.playerName+' and record '+price(b.checkInTotal)+' by '+method+'?') && write({action:'BOOKING',bookingId:b.id,operation:'CHECK_IN',paymentMethod:method,quotedTotal:b.checkInTotal},'bookings')}>Check in</button></div>)}</div> : <p>No upcoming bookings.</p>}<div className={styles.choices}>{(['cash','card'] as const).map(m => <button key={m} className={method===m?styles.active:''} onClick={()=>setMethod(m)}>{m}</button>)}</div></>}
+      {view === 'bookings' && live && <>{live.upcomingBookings.length ? <div className={styles.card}>{live.upcomingBookings.map(b => <div className={styles.row} key={b.id}><div className={styles.grow}><b className={styles.player}>{b.playerName}</b><small>{live.consoles.find(c=>c.id===b.consoleId)?.name} · {new Date(b.startTime).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · {price(b.checkInTotal)}</small></div><button disabled={busy} onClick={() => confirm('Check in '+b.playerName+' and record '+price(b.checkInTotal)+' by '+method+'?') && write({action:'BOOKING',bookingId:b.id,operation:'CHECK_IN',paymentMethod:method,quotedTotal:b.checkInTotal},'bookings')}>Check in</button></div>)}</div> : <p>No upcoming bookings.</p>}<div className={styles.choices}>{(['cash','card'] as const).map(m => <button key={m} className={method===m?styles.active:''} onClick={()=>setMethod(m)}>{m}</button>)}</div></>}
       {view === 'queue' && live && <>
         <p>Players start only after staff approval. Checkout the current player first.</p>
         {live.consoles.map(c => {
@@ -290,6 +295,22 @@ export default function StaffMobile() {
         <button className={styles.primary} disabled={busy || !queueName.trim() || !queueStation} onClick={async()=>{await write({action:'WAITLIST_ADD',mutationId:true,name:queueName.trim(),consoleId:queueStation},'queue');}}>Add to queue</button>
       </>}
       {view==='receipts'&&<>{lastOrder&&<p>Saved · {lastOrder}</p>}{receipts.map(order=><article key={order.id} className={styles.card}><h2>Udhyana Games</h2><small>#{order.id} · {new Date(order.createdAt).toLocaleString()}</small><p>{order.customerName} · {order.paymentMethod}</p>{order.items.map((item,i)=><div key={i} className={styles.row}><span className={styles.grow}>{item.quantity} × {item.name}</span>{price(item.price*item.quantity)}</div>)}<b>Total · {price(order.totalAmount)}</b><button className={styles.secondary} onClick={e=>{document.querySelectorAll('article').forEach(a=>a.removeAttribute('data-print'));e.currentTarget.closest('article')?.setAttribute('data-print','');window.print()}}>Print receipt</button></article>)}{!receipts.length&&<p>No sales today.</p>}</>}
-    </main><nav>{(['home','tabs','queue','bills'] as const).map(v => <button key={v} className={view === v ? styles.selected : ''} onClick={() => setView(v)}>{v === 'home' ? '⌂ Home' : v === 'tabs' ? '◷ Active tabs' : v === 'queue' ? '♙ Queue' : '▤ Checkout'}</button>)}</nav>
+    </main>
+    <nav aria-label="Staff navigation">
+      {([
+        ['home','Home','M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1z'],
+        ['tabs','Active tabs','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2'],
+        ['queue','Queue','M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1m1-16a4 4 0 0 1 0 8m2 3a5 5 0 0 1 3 5'],
+        ['bills','Checkout','M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2zM9 10h6m-6 4h4'],
+      ] as const).map(([id,label,path])=>{
+        const section = ['session','items','move','extend'].includes(view) ? 'tabs'
+          : ['checkout','receipts'].includes(view) ? 'bills'
+          : ['start','bookings','cafe'].includes(view) ? 'home' : view;
+        return <button key={id} aria-current={section===id?'page':undefined} onClick={()=>setView(id)}>
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path}/></svg>
+          {label}
+        </button>;
+      })}
+    </nav>
   </div>;
 }
