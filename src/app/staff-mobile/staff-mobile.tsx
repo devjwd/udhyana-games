@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { signIn, signOut, useSession } from 'next-auth/react';
+import { signOut, useSession } from 'next-auth/react';
 import Image from 'next/image';
 import styles from './staff-mobile.module.css';
 
@@ -19,6 +19,57 @@ export default function StaffMobile() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+
+  async function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (signingIn) return;
+    setSigningIn(true);
+    setLoginError('');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 25000);
+    const options = {
+      credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal,
+    } as const;
+    try {
+      const csrf = await fetch('/api/auth/csrf', options);
+      if (!csrf.ok) throw new Error();
+      const { csrfToken } = await csrf.json();
+      if (!csrfToken) throw new Error();
+      const response = await fetch('/api/auth/callback/credentials', {
+        ...options, method: 'POST',
+        body: new URLSearchParams({
+          csrfToken, username: username.trim(), password, json: 'true',
+          callbackUrl: window.location.origin + '/staff-mobile',
+        }),
+      });
+      const result = await response.json();
+      const error = new URL(result.url || '/', window.location.origin).searchParams.get('error');
+      if (error === 'CredentialsSignin' || response.status === 401) {
+        setLoginError('Check your email or username and password, then try again.');
+        return;
+      }
+      if (!response.ok || error || !result.url) throw new Error();
+      const session = await fetch('/api/auth/session', options);
+      if (!session.ok) throw new Error();
+      const { user } = await session.json();
+      if (!user) {
+        setLoginError('The session was not saved. Allow cookies for udhyana.com and try again.');
+        return;
+      }
+      setPassword('');
+      if (!['ADMIN', 'RECEPTIONIST'].includes(user.role)) {
+        setLoginError('This account needs staff access.');
+        return;
+      }
+      window.location.replace('/staff-mobile');
+    } catch {
+      setLoginError('Could not reach staff sign-in. Check your connection and try again.');
+    } finally {
+      window.clearTimeout(timer);
+      setSigningIn(false);
+    }
+  }
   const [live, setLive] = useState<Live | null>(null);
   const [view, setView] = useState<'home' | 'start' | 'session' | 'checkout' | 'bookings' | 'queue' | 'receipts' | 'tabs' | 'bills' | 'move' | 'extend' | 'items' | 'cafe'>('home');
   const [queue, setQueue] = useState<QueueEntry[]>([]);
@@ -128,7 +179,7 @@ export default function StaffMobile() {
   const title=({home:'',start:'Start session',session:stationName,checkout:'Collect payment',bills:'Checkout',queue:'Queue',receipts:'Receipts',tabs:'Active tabs',bookings:'Bookings',move:'Move station',extend:'Extend session',items:'Add-ons',cafe:'Café sale'})[view]
 
   if (status === 'loading') return <div className={styles.shell}>Loading staff access…</div>;
-  if (status === 'unauthenticated' || !['ADMIN', 'RECEPTIONIST'].includes(auth?.user?.role || '')) return <div className={styles.shell}><header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /></header><main><h1>Staff sign in</h1><form onSubmit={async e => { e.preventDefault(); setLoginError(''); const result = await signIn('credentials', { username, password, redirect: false }); if (result?.error) setLoginError('Check your staff credentials'); }}><label>Staff username</label><input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /><label>Password</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /><button className={styles.primary}>Sign in</button>{loginError && <p role="alert">{loginError}</p>}</form>{status === 'authenticated' && <button onClick={() => signOut({callbackUrl:'/staff-mobile'})}>Use another account</button>}</main></div>;
+  if (status === 'unauthenticated' || !['ADMIN', 'RECEPTIONIST'].includes(auth?.user?.role || '')) return <div className={styles.shell}><header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /></header><main><h1>Staff sign in</h1><form onSubmit={login}><label>Email or staff username</label><input autoCapitalize="none" autoCorrect="off" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /><label>Password</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /><button disabled={signingIn} className={styles.primary}>{signingIn ? 'Signing in…' : 'Sign in'}</button>{loginError && <p role="alert">{loginError}</p>}</form>{status === 'authenticated' && <button onClick={() => signOut({callbackUrl:'/staff-mobile'})}>Use another account</button>}</main></div>;
   return <div className={styles.shell}>
     <header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /><span>STAFF</span><button onClick={() => signOut({callbackUrl:'/staff-mobile'})} aria-label="Sign out">Sign out</button></header>
     <main>
