@@ -62,8 +62,10 @@ type ProductItem = {
 };
 
 export default function BackendAdmin() {
-  const [activeTab, setActiveTab] = useState('customers');
+  const [activeTab, setActiveTab] = useState('screens');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed,setLoadFailed] = useState(false);
+  const [rateMessage,setRateMessage] = useState('');
 
   // Global Rates
   const [baseHourlyRate, setBaseHourlyRateState] = useState(1000);
@@ -108,15 +110,26 @@ export default function BackendAdmin() {
   // Consoles & Stations State & Edit Modal
   const [consoles, setConsoles] = useState<ConsoleItem[]>([]);
   const [selectedConsoleId, setSelectedConsoleId] = useState<string>('');
-  const [newConsoleTitle, setNewConsoleTitle] = useState('');
-  const [newConsoleRate, setNewConsoleRate] = useState('');
-  const [newConsoleSlug, setNewConsoleSlug] = useState('');
-  const [newConsoleImage, setNewConsoleImage] = useState('');
-  const [newConsoleSpecs, setNewConsoleSpecs] = useState('');
-  const [isUploadingConsole, setIsUploadingConsole] = useState(false);
-  const [editingConsole, setEditingConsole] = useState<ConsoleItem | null>(null);
-  const [editConsoleForm, setEditConsoleForm] = useState({ hardwareTitle: '', hourlyRate: '', specs: '', imagePath: '' });
-  const [isUploadingEditConsole, setIsUploadingEditConsole] = useState(false);
+  const [editor, setEditor] = useState<ConsoleItem | 'new' | null>(null);
+  const [stationSearch, setStationSearch] = useState('');
+  const [stationNotice, setStationNotice] = useState('');
+  const [stationError, setStationError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [mapping, setMapping] = useState(false);
+  const [gameBusy, setGameBusy] = useState('');
+  const [gameError, setGameError] = useState('');
+  const [imagePath, setImagePath] = useState('');
+  const current = editor && editor !== 'new' ? editor : null;
+  const sections = [
+    ['screens','Stations','M3 4h18v13H3z M8 21h8 M12 17v4'],
+    ['games','Games','M7 6h10q3 0 4 5l1 6q0 4-4 1l-3-3H9l-3 3q-4 3-4-1l1-6q1-5 4-5 M6 11h4 M8 9v4 M16 12h.2 M18 10h.2'],
+    ['pricing','Pricing & rewards','M3 3h9l10 10-9 9L3 12z M8 8h.2'],
+    ['products','Shop & café','M4 7h16l1 14H3z M8 9V6a4 4 0 0 1 8 0v3'],
+    ['customers','Customers','M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 7 0 0 1 16 0'],
+    ['analytics','Reports','M4 4v16h17 M9 16v-5 M14 16V5 M19 16V9'],
+    ['staff','Staff','M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M9 11l2 2 4-4'],
+    ['hero','Website','M3 4h18v16H3z M3 9h18 M9 9v11'],
+  ];
 
   // Master Games State & Edit Modal
   const [masterGames, setMasterGames] = useState<MasterGameItem[]>([]);
@@ -239,6 +252,7 @@ export default function BackendAdmin() {
         setCustomers(fetchedCustomers as any);
         if (fetchedConsoles.length > 0) setSelectedConsoleId(fetchedConsoles[0].id);
       } catch (err) {
+        setLoadFailed(true);
         console.error('Failed to load initial admin data:', err);
       } finally {
         setIsLoading(false);
@@ -378,71 +392,72 @@ export default function BackendAdmin() {
   };
 
   // ── Consoles / Stations Handlers ──
-  const handleSaveRate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await setBaseHourlyRate(baseHourlyRate);
-    await setExtraControllerRate(extraControllerRate);
-    alert('Global pricing saved successfully!');
-  };
-
-  const handleSaveLoyaltyRates = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await setLoyaltyRates(pointsPerHour, spendPerPoint);
-    alert('Loyalty Points configuration updated and saved!');
-  };
-
-  const handleAddConsole = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveRates = async (event: React.FormEvent, loyalty: boolean) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setRateMessage('');
     try {
-      const newConsole = await addConsole({
-        id: newConsoleSlug,
-        hardwareTitle: newConsoleTitle,
-        hardwareSlug: newConsoleSlug,
-        hourlyRate: parseFloat(newConsoleRate),
-        imagePath: newConsoleImage,
-        specs: newConsoleSpecs
-      });
-      setConsoles([...consoles, { ...newConsole, games: [] } as any]);
-      setNewConsoleTitle(''); setNewConsoleRate(''); setNewConsoleSlug(''); setNewConsoleImage(''); setNewConsoleSpecs('');
-      alert('Gaming station added successfully!');
-    } catch (err: any) {
-      alert(err.message || 'Failed to add console');
-    }
+      if (loyalty) await setLoyaltyRates(pointsPerHour, spendPerPoint);
+      else {
+        await setBaseHourlyRate(baseHourlyRate);
+        await setExtraControllerRate(extraControllerRate);
+      }
+      setRateMessage(loyalty ? 'Rewards saved.' : 'Pricing saved.');
+    } catch {
+      setRateMessage('Could not confirm all rates. Refresh to check the saved amounts.');
+    } finally { setBusy(false); }
   };
 
-  const handleOpenEditConsole = (c: ConsoleItem) => {
-    setEditingConsole(c);
-    setEditConsoleForm({
-      hardwareTitle: c.hardwareTitle,
-      hourlyRate: (c.hourlyRate || baseHourlyRate).toString(),
-      specs: c.specs || '',
-      imagePath: c.imagePath || ''
-    });
+  const openStation = (station: ConsoleItem | 'new') => {
+    setStationError('');
+    setStationNotice('');
+    setImagePath(station === 'new' ? '' : station.imagePath || '');
+    setEditor(station);
   };
 
-  const handleUpdateConsole = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingConsole) return;
+  const saveStation = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get('title')).trim();
+    const id = current?.id ?? String(form.get('slug')).trim().toLowerCase();
+    if (!title) return setStationError('Enter a station name.');
+    if (!current && consoles.some(c => c.id.toLowerCase() === id)) return setStationError('This station ID is taken. Choose another ID.');
+    const fields = { hardwareTitle: title, specs: String(form.get('specs')).trim(), imagePath: imagePath.trim() };
+    const rate = Number(form.get('rate'));
+    setBusy(true);
+    setStationError('');
     try {
-      const updated = await updateConsole(editingConsole.id, {
-        hardwareTitle: editConsoleForm.hardwareTitle,
-        hourlyRate: parseFloat(editConsoleForm.hourlyRate),
-        specs: editConsoleForm.specs,
-        imagePath: editConsoleForm.imagePath
-      });
-      setConsoles(prev => prev.map(c => c.id === editingConsole.id ? { ...c, ...updated } : c));
-      setEditingConsole(null);
-      alert('Station hardware & pricing updated!');
-    } catch (err: any) {
-      alert(err.message || 'Failed to update console');
-    }
+      if (current) {
+        const updated = await updateConsole(id, current.hourlyRate == null && !form.get('rate') ? fields : { ...fields, hourlyRate: rate });
+        setConsoles(prev => prev.map(c => c.id === id ? { ...c, ...updated } : c));
+      } else {
+        const added = await addConsole({ ...fields, id, hardwareSlug: id, hourlyRate: rate });
+        setConsoles(prev => [...prev, { ...added, games: [] }]);
+        setSelectedConsoleId(id);
+      }
+      setStationSearch('');
+      setStationNotice(title + (current ? ' updated.' : ' added.'));
+      setEditor(null);
+    } catch {
+      setStationError('Could not save this station. Check the details and try again.');
+    } finally { setBusy(false); }
   };
 
-  const handleDeleteConsole = async (id: string) => {
-    if (confirm('Delete this station? This will remove all associated game mappings.')) {
-      await deleteConsole(id);
-      setConsoles(consoles.filter(c => c.id !== id));
-    }
+  const removeStation = async () => {
+    if (!current || busy || !confirm('Delete ' + current.hardwareTitle + ' and remove its game assignments?')) return;
+    setBusy(true);
+    try {
+      await deleteConsole(current.id);
+      const remaining = consoles.filter(c => c.id !== current.id);
+      setConsoles(remaining);
+      if (selectedConsoleId === current.id) setSelectedConsoleId(remaining[0]?.id || '');
+      setStationNotice(current.hardwareTitle + ' deleted.');
+      setEditor(null);
+    } catch {
+      setStationError('Could not delete this station. Check for linked bookings or sessions.');
+    } finally { setBusy(false); }
   };
 
   // ── Master Games Handlers ──
@@ -498,6 +513,15 @@ export default function BackendAdmin() {
   };
 
   const handleToggleGame = async (game: string) => {
+    if (!selectedConsoleId || gameBusy) return;
+    setGameBusy(game);
+    setGameError('');
+    try {
+      await toggleConsoleGame(selectedConsoleId, game);
+    } catch {
+      setGameError('Could not confirm the change. Refresh to check the installed games.');
+      return;
+    } finally { setGameBusy(''); }
     setConsoles(prev => prev.map(c => {
       if (c.id === selectedConsoleId) {
         const hasGame = c.games.some(g => g.game.name === game);
@@ -509,7 +533,6 @@ export default function BackendAdmin() {
       }
       return c;
     }));
-    await toggleConsoleGame(selectedConsoleId, game);
   };
 
   // ── Hero Section Handlers ──
@@ -1166,11 +1189,8 @@ export default function BackendAdmin() {
           </div>
         )}
 
-        {/* Panel 1: Upload Product */}
-        <div className={styles.panel}>
-          <div className={styles.panelHeader}>
-            <span>Upload New Shop Product</span>
-          </div>
+        <details className={styles.panel}>
+          <summary className={styles.addProduct}>+ Add product</summary>
           <form className={styles.formGrid} onSubmit={handleAddProduct}>
             <div className={styles.field}>
               <label className={styles.label}>Product Name</label>
@@ -1246,7 +1266,7 @@ export default function BackendAdmin() {
               <button type="submit" className={styles.btn}>+ Add Product to Store</button>
             </div>
           </form>
-        </div>
+        </details>
 
         {/* Panel 2: Product Inventory with Search & Edit */}
         <div className={styles.panel}>
@@ -1337,7 +1357,7 @@ export default function BackendAdmin() {
         {/* Panel 3: Quick Sale Snacks */}
         <div className={styles.panel}>
           <div className={styles.panelHeader}>
-            <span>Quick Sale (Snacks & Beverages) Config</span>
+            <span>Snacks & drinks</span>
           </div>
 
           <form className={styles.formGrid} onSubmit={handleAddSnack} style={{ marginBottom: '2rem' }}>
@@ -1392,95 +1412,71 @@ export default function BackendAdmin() {
     );
   };
 
-  const renderScreensTab = () => (
-    <>
-      {/* Edit Station / Console Modal */}
-      {editingConsole && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
-            <div className={styles.modalHeader}>
-              <h2 className={styles.modalTitle}>✏️ Edit Gaming Station: {editingConsole.id}</h2>
-              <button type="button" className={styles.modalClose} onClick={() => setEditingConsole(null)}>✕</button>
-            </div>
-            <form onSubmit={handleUpdateConsole} className={styles.formGrid}>
-              <div className={styles.field}>
-                <label className={styles.label}>Hardware Title</label>
-                <input
-                  type="text"
-                  className={styles.input}
-                  value={editConsoleForm.hardwareTitle}
-                  onChange={e => setEditConsoleForm({ ...editConsoleForm, hardwareTitle: e.target.value })}
-                  required
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>Hourly Rate (PKR)</label>
-                <input
-                  type="number"
-                  className={styles.input}
-                  value={editConsoleForm.hourlyRate}
-                  onChange={e => setEditConsoleForm({ ...editConsoleForm, hourlyRate: e.target.value })}
-                  required
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>Display / Hardware Specs</label>
-                <input
-                  type="text"
-                  className={styles.input}
-                  value={editConsoleForm.specs}
-                  onChange={e => setEditConsoleForm({ ...editConsoleForm, specs: e.target.value })}
-                  placeholder="e.g. 120Hz 4K • DualSense Edge"
-                />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>Image Path / URL</label>
-                <input
-                  type="text"
-                  className={styles.input}
-                  value={editConsoleForm.imagePath}
-                  onChange={e => setEditConsoleForm({ ...editConsoleForm, imagePath: e.target.value })}
-                />
-              </div>
-              <div className={`${styles.field} ${styles.fieldFull}`}>
-                <label className={styles.label}>📁 Direct Station Image Upload</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    try {
-                      setIsUploadingEditConsole(true);
-                      const url = await uploadImageFile(file);
-                      setEditConsoleForm(prev => ({ ...prev, imagePath: url }));
-                    } catch (err: any) {
-                      alert(err.message || 'Upload failed');
-                    } finally {
-                      setIsUploadingEditConsole(false);
-                    }
-                  }}
-                  style={{ color: '#fff', fontSize: '0.85rem' }}
-                />
-                {isUploadingEditConsole && <span style={{ color: 'var(--primary-accent)', fontSize: '0.8rem', marginTop: '4px' }}>Uploading image...</span>}
-              </div>
-              <div className={`${styles.field} ${styles.fieldFull}`} style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
-                <button type="submit" className={styles.btn}>Save Station Changes</button>
-                <button type="button" onClick={() => setEditingConsole(null)} className={styles.actionBtn} style={{ background: '#22272c', color: '#fff' }}>Cancel</button>
-              </div>
-            </form>
+  const renderScreensTab = () => {
+    if (mapping) return <>
+      <button className={styles.back} onClick={() => setMapping(false)}>← All stations</button>
+      {renderGamesTab(true)}
+    </>;
+    const list = consoles.filter(c => [c.hardwareTitle,c.id,c.specs].join(' ').toLowerCase().includes(stationSearch.trim().toLowerCase()));
+    return <>
+      <div className={styles.tools}>
+        <input className={styles.input} type="search" aria-label="Search stations" placeholder="Search by name, ID or specs" value={stationSearch} onChange={e=>setStationSearch(e.target.value)} />
+        <button className={styles.btn} onClick={()=>openStation('new')}>+ Add station</button>
+      </div>
+      {stationNotice && <p role="status" className={styles.notice}>{stationNotice}</p>}
+      <section className={styles.roster} aria-label="Station list">
+        <div className={styles.rosterHead}><strong>{list.length} {list.length === 1 ? 'station' : 'stations'}</strong><button onClick={()=>setActiveTab('pricing')}>Pricing &amp; rewards →</button></div>
+        {list.map(c=><article className={styles.station} key={c.id}>
+          <div className={styles.identity}>
+            <span className={styles.monitor}><svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" fill="none"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+            <div><h2>{c.hardwareTitle}</h2><small>{c.id}{c.specs && ' · '+c.specs}</small></div>
           </div>
-        </div>
-      )}
+          <div className={styles.rate}>PKR {(c.hourlyRate ?? baseHourlyRate).toLocaleString('en-US')}<small>{c.hourlyRate == null ? 'Default / hour' : 'Per hour'}</small></div>
+          <button className={styles.gamesLink} aria-label={'Manage games for '+c.hardwareTitle} onClick={()=>{setSelectedConsoleId(c.id);setGameSearchFilter('');setGameError('');setMapping(true);}}>{c.games.length} games ↗</button>
+          <button className={styles.edit} aria-label={'Edit '+c.hardwareTitle} onClick={()=>openStation(c)}>Edit</button>
+        </article>)}
+        {!list.length && <p className={styles.empty}>{consoles.length ? 'No matches. Try another name or ID.' : 'Add your first station to get started.'}</p>}
+      </section>
+      {editor && <dialog className={styles.editor} aria-labelledby="station-title" ref={el=>{if(el && !el.open)el.showModal();}} onCancel={e=>{e.preventDefault();if(!busy)setEditor(null);}}>
+        <form onSubmit={saveStation}>
+          <div className={styles.dialogHead}><h2 id="station-title">{current ? 'Edit station' : 'Add station'}</h2>
+            <button type="button" className={styles.edit} aria-label="Close" disabled={busy} onClick={()=>setEditor(null)}>×</button></div>
+          <div className={styles.formGrid}>
+            <label className={styles.field}>Station name<input className={styles.input} name="title" defaultValue={current?.hardwareTitle} placeholder="PS5 1" required /></label>
+            <label className={styles.field}>Hourly rate (PKR)<input className={styles.input} name="rate" type="number" inputMode="numeric" min="1" step="1" defaultValue={current ? current.hourlyRate ?? '' : baseHourlyRate} placeholder={'Default · '+baseHourlyRate} required={!current || current.hourlyRate != null} /></label>
+            <label className={styles.field}>Station ID<input className={styles.input} name="slug" defaultValue={current?.id} readOnly={!!current} pattern={current ? undefined : '[a-zA-Z0-9_\\-]+'} placeholder="ps5-1" required />
+            <small>{current ? 'Permanent ID' : 'Use letters, numbers, hyphens or underscores.'}</small></label>
+            <label className={styles.field}>Specs (optional)<input name="specs" className={styles.input} defaultValue={current?.specs || ''} placeholder="4K TV · 120 Hz" /></label>
+          </div>
+          <details className={styles.photo}><summary>Station image</summary>
+            <label className={styles.field}>Image URL or path<input className={styles.input} value={imagePath} disabled={busy} onChange={e=>setImagePath(e.target.value)} /></label>
+            <label className={styles.field}>Or upload an image<input type="file" accept="image/*" disabled={busy} onChange={async e=>{
+              const file=e.target.files?.[0];if(!file)return;
+              setBusy(true);setStationError('');
+              try{setImagePath(await uploadImageFile(file));}catch{setStationError('Image upload failed. Try a hosted image URL.');}finally{setBusy(false);}
+            }} /></label>
+          </details>
+          {stationError && <p className={styles.failure} role="alert">{stationError}</p>}
+          <div className={styles.footer}>
+            {current && <button className={styles.remove} type="button" disabled={busy} onClick={removeStation}>Delete station</button>}
+            <button type="button" disabled={busy} className={styles.edit} onClick={()=>setEditor(null)}>Cancel</button>
+            <button type="submit" disabled={busy} className={styles.btn}>{busy?'Working…':current?'Save changes':'Add station'}</button>
+          </div>
+        </form>
+      </dialog>}
+    </>;
+  };
 
+  const renderPricing = () => (<>
+      {rateMessage && <p role="status" className={styles.notice}>{rateMessage}</p>}
       {/* Global Pricing */}
       <div className={styles.panel}>
         <div className={styles.panelHeader}>
-          <span>Global Hourly Pricing Configuration</span>
+          <span>Hourly pricing</span>
         </div>
-        <form className={styles.formGrid} onSubmit={handleSaveRate}>
+        <form className={styles.formGrid} onSubmit={e=>saveRates(e,false)}>
           <div className={styles.field}>
-            <label className={styles.label}>Default Base Hourly Rate (PKR)</label>
+            <label className={styles.label}>Default rate for stations without a custom price (PKR)</label>
             <input
               type="number"
               className={styles.input}
@@ -1500,7 +1496,7 @@ export default function BackendAdmin() {
             />
           </div>
           <div className={`${styles.field} ${styles.fieldFull}`} style={{ alignItems: 'flex-start' }}>
-            <button type="submit" className={styles.btn}>Save Global Pricing</button>
+            <button type="submit" disabled={busy} className={styles.btn}>Save pricing</button>
           </div>
         </form>
       </div>
@@ -1508,147 +1504,42 @@ export default function BackendAdmin() {
       {/* Loyalty Points Configuration Panel */}
       <div className={styles.panel}>
         <div className={styles.panelHeader}>
-          <span>⭐ Loyalty Points & Rewards Rate Engine</span>
+          <span>Loyalty rewards</span>
         </div>
-        <form className={styles.formGrid} onSubmit={handleSaveLoyaltyRates}>
+        <form className={styles.formGrid} onSubmit={e=>saveRates(e,true)}>
           <div className={styles.field}>
-            <label className={styles.label}>Hourly Session Reward (Points / Hour)</label>
+            <label className={styles.label}>Points per hour</label>
             <input
               type="number"
               className={styles.input}
-              value={pointsPerHour}
+              min="0" value={pointsPerHour}
               onChange={(e) => setPointsPerHourState(Number(e.target.value))}
               placeholder="e.g. 50"
               required
             />
-            <span style={{ fontSize: '0.72rem', color: '#7f8388', marginTop: '3px' }}>Default: 50 XP per 1 hour played</span>
+
           </div>
           <div className={styles.field}>
-            <label className={styles.label}>Shopping Reward (PKR Spent per 1 Point)</label>
+            <label className={styles.label}>Spend per point (PKR)</label>
             <input
               type="number"
               className={styles.input}
-              value={spendPerPoint}
+              min="1" value={spendPerPoint}
               onChange={(e) => setSpendPerPointState(Number(e.target.value))}
               placeholder="e.g. 10"
               required
             />
-            <span style={{ fontSize: '0.72rem', color: '#7f8388', marginTop: '3px' }}>Default: 10 PKR = 1 Point</span>
+
           </div>
           <div className={`${styles.field} ${styles.fieldFull}`} style={{ alignItems: 'flex-start' }}>
-            <button type="submit" className={styles.btn}>Save Loyalty Rates</button>
+            <button type="submit" disabled={busy} className={styles.btn}>Save rewards</button>
           </div>
         </form>
       </div>
 
-      {/* Add Station */}
-      <div className={styles.panel}>
-        <div className={styles.panelHeader}>
-          <span>Add New Gaming Station / Screen</span>
-        </div>
-        <form className={styles.formGrid} onSubmit={handleAddConsole}>
-          <div className={styles.field}>
-            <label className={styles.label}>Hardware Title</label>
-            <input type="text" className={styles.input} value={newConsoleTitle} onChange={e => setNewConsoleTitle(e.target.value)} placeholder="e.g. PS5 Station 7" required />
-          </div>
-          <div className={styles.field}>
-            <label className={styles.label}>Hourly Rate (PKR)</label>
-            <input type="number" className={styles.input} value={newConsoleRate} onChange={e => setNewConsoleRate(e.target.value)} placeholder="1000" required />
-          </div>
-          <div className={styles.field}>
-            <label className={styles.label}>Unique ID / Slug</label>
-            <input type="text" className={styles.input} value={newConsoleSlug} onChange={e => setNewConsoleSlug(e.target.value)} placeholder="e.g. ps5-7" required />
-          </div>
-          <div className={styles.field}>
-            <label className={styles.label}>Image Path</label>
-            <input type="text" className={styles.input} value={newConsoleImage} onChange={e => setNewConsoleImage(e.target.value)} placeholder="/images/products/ps5.png" />
-          </div>
-          <div className={`${styles.field} ${styles.fieldFull}`}>
-            <label className={styles.label}>📁 Direct Image File Upload</label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                try {
-                  setIsUploadingConsole(true);
-                  const url = await uploadImageFile(file);
-                  setNewConsoleImage(url);
-                } catch (err: any) {
-                  alert(err.message || 'Upload failed');
-                } finally {
-                  setIsUploadingConsole(false);
-                }
-              }}
-              style={{ color: '#fff', fontSize: '0.85rem' }}
-            />
-            {isUploadingConsole && <span style={{ color: 'var(--primary-accent)', fontSize: '0.8rem', marginTop: '4px' }}>Uploading image...</span>}
-          </div>
-          <div className={`${styles.field} ${styles.fieldFull}`}>
-            <label className={styles.label}>Specs (Short Hardware String)</label>
-            <input type="text" className={styles.input} value={newConsoleSpecs} onChange={e => setNewConsoleSpecs(e.target.value)} placeholder="e.g. 120Hz 4K • DualSense Edge" />
-          </div>
-          <div className={`${styles.field} ${styles.fieldFull}`} style={{ alignItems: 'flex-start' }}>
-            <button type="submit" className={styles.btn}>Save New Hardware Station</button>
-          </div>
-        </form>
-      </div>
+  </>);
 
-      {/* Active Stations Table with Edit Button */}
-      <div className={styles.panel}>
-        <div className={styles.panelHeader}>
-          <span>Manage Active Stations & Consoles ({consoles.length})</span>
-        </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th className={styles.th}>Station Title</th>
-                <th className={styles.th}>Station ID</th>
-                <th className={styles.th}>Hourly Rate</th>
-                <th className={styles.th}>Specs / Hardware</th>
-                <th className={styles.th}>Installed Games</th>
-                <th className={styles.th} style={{ textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {consoles.map(c => (
-                <tr key={c.id} className={styles.tr}>
-                  <td className={styles.td}><strong>{c.hardwareTitle}</strong></td>
-                  <td className={styles.td}><code style={{ color: 'var(--primary-accent)' }}>{c.id}</code></td>
-                  <td className={styles.td}><strong style={{ color: '#34d399' }}>PKR {c.hourlyRate || baseHourlyRate}/hr</strong></td>
-                  <td className={styles.td} style={{ fontSize: '0.8rem', color: '#7f8388' }}>{c.specs || 'Standard Display'}</td>
-                  <td className={styles.td}>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--primary-accent)', fontWeight: 800 }}>
-                      {c.games?.length || 0} games
-                    </span>
-                  </td>
-                  <td className={styles.td} style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
-                      <button className={`${styles.actionBtn} ${styles.actionBtnEdit}`} onClick={() => handleOpenEditConsole(c)}>
-                        ✏️ Edit
-                      </button>
-                      <button className={`${styles.actionBtn} ${styles.actionBtnDelete}`} onClick={() => handleDeleteConsole(c.id)}>
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {consoles.length === 0 && (
-                <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'rgba(255,255,255,0.5)' }}>No active stations configured.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </>
-  );
-
-  const renderGamesTab = () => {
+  const renderGamesTab = (mappingOnly = false) => {
     const selectedConsole = consoles.find(c => c.id === selectedConsoleId);
     const filteredMasterGames = masterGames.filter(g =>
       g.name.toLowerCase().includes(masterLibrarySearch.toLowerCase())
@@ -1659,6 +1550,7 @@ export default function BackendAdmin() {
 
     return (
       <>
+        {!mappingOnly && <>
         {/* Rename Master Game Modal */}
         {editingGame && (
           <div className={styles.modalOverlay}>
@@ -1691,7 +1583,7 @@ export default function BackendAdmin() {
         {/* Panel 1: Master Game Library CRUD */}
         <div className={styles.panel}>
           <div className={styles.panelHeader} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <span>Master Game Library ({masterGames.length} Titles)</span>
+            <span>Game library ({masterGames.length})</span>
             <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.5)' }}>Add, rename & manage titles available across the lounge</span>
           </div>
 
@@ -1789,16 +1681,19 @@ export default function BackendAdmin() {
           </div>
         </div>
 
+        </>}
         {/* Panel 2: Console Station Game Mapping */}
         <div className={styles.panel}>
           <div className={styles.panelHeader}>
-            <span>Install & Remove Games from Stations</span>
-            <span style={{ fontSize: '0.75rem', color: 'var(--primary-accent)', fontWeight: 800 }}>⚡ Auto-Saves Live to Database</span>
+            <span>Station games</span>
+            <span style={{ fontSize: '0.75rem', color: 'var(--primary-accent)', fontWeight: 800 }}>{gameBusy ? 'Saving…' : 'Changes save automatically'}</span>
           </div>
 
+          {gameError && <p role="alert" className={styles.failure}>{gameError}</p>}
+          {!filteredCheckboxGames.length && <p>No matching games.</p>}
           <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.5rem', alignItems: 'flex-end' }}>
-            <div className={styles.field} style={{ minWidth: '260px' }}>
-              <label className={styles.label}>Select Gaming Station</label>
+            <div className={styles.field} style={{ minWidth: 'min(100%, 240px)' }}>
+              <label className={styles.label}>Station</label>
               <select
                 className={styles.select}
                 value={selectedConsoleId}
@@ -1813,7 +1708,7 @@ export default function BackendAdmin() {
             </div>
 
             <div className={styles.field} style={{ flex: 1, minWidth: '200px' }}>
-              <label className={styles.label}>Filter Station Games</label>
+              <label className={styles.label}>Search games</label>
               <input
                 type="text"
                 className={styles.input}
@@ -1846,6 +1741,7 @@ export default function BackendAdmin() {
                   <input
                     type="checkbox"
                     className={styles.checkbox}
+                    disabled={!!gameBusy || !selectedConsole}
                     checked={isChecked}
                     onChange={() => handleToggleGame(game.name)}
                   />
@@ -2050,10 +1946,8 @@ export default function BackendAdmin() {
       )}
 
       {/* Left Posters Manager */}
-      <div className={styles.panel}>
-        <div className={styles.panelHeader}>
-          <span>Add Left Hero Poster Slide</span>
-        </div>
+      <details className={styles.panel}>
+        <summary className={styles.addProduct}>+ Add poster</summary>
         <form className={styles.formGrid} onSubmit={handleAddSlide}>
           <div className={styles.field}>
             <label className={styles.label}>Badge Text</label>
@@ -2119,11 +2013,11 @@ export default function BackendAdmin() {
             </button>
           </div>
         </form>
-      </div>
+      </details>
 
       <div className={styles.panel}>
         <div className={styles.panelHeader}>
-          <span>Current Left Poster Slides ({heroTrending.length})</span>
+          <span>Homepage posters ({heroTrending.length})</span>
         </div>
         <div style={{ overflowX: 'auto' }}>
           <table className={styles.table}>
@@ -2183,10 +2077,8 @@ export default function BackendAdmin() {
       </div>
 
       {/* Right Feature Cards Manager */}
-      <div className={styles.panel}>
-        <div className={styles.panelHeader}>
-          <span>Add Right Feature Card (Gallery)</span>
-        </div>
+      <details className={styles.panel}>
+        <summary className={styles.addProduct}>+ Add feature card</summary>
         <form className={styles.formGrid} onSubmit={handleAddGalleryImg}>
           <div className={styles.field}>
             <label className={styles.label}>Feature Card Label</label>
@@ -2224,11 +2116,11 @@ export default function BackendAdmin() {
             </button>
           </div>
         </form>
-      </div>
+      </details>
 
       <div className={styles.panel}>
         <div className={styles.panelHeader}>
-          <span>Current Right Feature Cards ({heroGallery.length})</span>
+          <span>Feature cards ({heroGallery.length})</span>
         </div>
         <div style={{ overflowX: 'auto' }}>
           <table className={styles.table}>
@@ -2544,7 +2436,7 @@ export default function BackendAdmin() {
         {/* Staff Table */}
         <div className={styles.panel}>
           <div className={styles.panelHeader} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-            <span>Staff Roster & Access Control</span>
+            <span>Staff accounts</span>
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: '0.35rem', background: '#060608', padding: '0.25rem', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)' }}>
                 {(['ALL_STAFF', 'ADMIN', 'RECEPTIONIST'] as const).map(tab => (
@@ -3714,7 +3606,7 @@ export default function BackendAdmin() {
         {/* Main Customer CRM Table */}
         <div className={styles.panel}>
           <div className={styles.panelHeader} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-            <span>Customer Profiles & Loyalty CRM</span>
+            <span>Customer directory</span>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
                 value={customerRankFilter}
@@ -3923,8 +3815,13 @@ export default function BackendAdmin() {
   );
 
   if (isLoading) {
-    return <div style={{ color: 'white', padding: '3rem', textAlign: 'center', background: '#060608', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading Udhyana Games Admin Database...</div>;
+    return <div style={{ color: 'white', padding: '3rem', textAlign: 'center', background: '#060608', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading admin…</div>;
   }
+  if (loadFailed) return <div className={styles.container}><div className={styles.panel} style={{gridColumn:'1/-1',margin:'12vh auto'}}>
+    <p role="alert">Could not load the admin tools. Check your connection and admin access.</p>
+    <button className={styles.btn} onClick={()=>window.location.reload()}>Try again</button>
+    <Link href="/" className={styles.headerBtn}>Website</Link>
+  </div></div>;
 
 
 
@@ -3964,95 +3861,34 @@ export default function BackendAdmin() {
         </div>
       )}
 
-      {/* Sidebar */}
       <aside className={styles.sidebar}>
-        <div className={styles.logoArea}>
-          <Link href="/" style={{ textDecoration: 'none', color: 'inherit' }}>
-            UDHYANA GAMES // Admin
-          </Link>
-        </div>
-        <nav className={styles.nav}>
-          <div
-            className={`${styles.navItem} ${activeTab === 'customers' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('customers')}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-          >
-            <span>👤 Customer CRM</span>
-
-          </div>
-          <div
-            className={`${styles.navItem} ${activeTab === 'analytics' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('analytics')}
-          >
-            📊 Analytics & Revenue
-          </div>
-          <div
-            className={`${styles.navItem} ${activeTab === 'products' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('products')}
-          >
-            🛍️ Product & Snacks
-          </div>
-          <div
-            className={`${styles.navItem} ${activeTab === 'screens' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('screens')}
-          >
-            🖥️ Station Hardware
-          </div>
-          <div
-            className={`${styles.navItem} ${activeTab === 'games' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('games')}
-          >
-            🎮 Games Library
-          </div>
-          <div
-            className={`${styles.navItem} ${activeTab === 'staff' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('staff')}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-          >
-            <span>👥 Staff & Roles</span>
-          </div>
-          <div
-            className={`${styles.navItem} ${activeTab === 'hero' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('hero')}
-          >
-            🖼️ Hero Section
-          </div>
+        <div className={styles.logoArea}><Link href="/">Udhyana Games</Link><small>Admin</small></div>
+        <nav className={styles.nav} aria-label="Admin sections">
+          {sections.map(([id,label,path])=><button key={id} type="button"
+            aria-current={activeTab===id?'page':undefined}
+            className={activeTab===id?styles.navItemActive:styles.navItem}
+            onClick={e=>{
+              setRateMessage('');setActiveTab(id);setMapping(false);setStationNotice('');setGameError('');
+              e.currentTarget.scrollIntoView({block:'nearest',inline:'nearest'});
+              window.scrollTo(0,0);
+            }}>
+            <svg width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d={path}/></svg>
+            {label}
+          </button>)}
         </nav>
       </aside>
-
-      {/* Main Area */}
       <main className={styles.main}>
         <header className={styles.header}>
-          <h1 className={styles.pageTitle}>
-            {activeTab === 'customers' && 'Customer Profiles & Loyalty CRM'}
-            {activeTab === 'analytics' && 'Business Analytics & Lounge Intelligence'}
-            {activeTab === 'products' && 'Product & Snack Inventory Management'}
-            {activeTab === 'screens' && 'Hardware Stations & Pricing Configuration'}
-            {activeTab === 'games' && 'Master Games Library & Deployments'}
-            {activeTab === 'staff' && 'Staff Roster & Permissions'}
-            {activeTab === 'hero' && 'Website Hero Posters & Feature Cards'}
-          </h1>
-
-          {/* Quick Header Actions */}
+          <h1 className={styles.pageTitle}>{sections.find(([id])=>id===activeTab)?.[1]}</h1>
           <div className={styles.headerActions}>
-            <Link href="/reception" className={styles.headerBtn} target="_blank">
-              ⚡ Reception Desk
-            </Link>
-            <Link href="/" className={styles.headerBtn} target="_blank">
-              🌐 Live Site
-            </Link>
-            <button
-              type="button"
-              className={styles.headerBtn}
-              onClick={() => signOut({ callbackUrl: '/' })}
-              style={{ background: 'rgba(255, 77, 77, 0.1)', borderColor: 'rgba(255, 77, 77, 0.3)', color: '#ff6b6b', cursor: 'pointer' }}
-            >
-              🚪 Sign Out
-            </button>
+            <Link href="/staff-mobile" className={styles.headerBtn} target="_blank">Staff app ↗</Link>
+            <Link href="/reception" className={styles.headerBtn} target="_blank">Reception ↗</Link>
+            <Link href="/" className={styles.headerBtn} target="_blank">Website ↗</Link>
+            <button type="button" className={styles.headerBtn} onClick={()=>signOut({callbackUrl:'/'})}>Sign out</button>
           </div>
         </header>
-
         <div className={styles.content}>
+          {activeTab === 'pricing' && renderPricing()}
           {activeTab === 'customers' && renderCustomersTab()}
           {activeTab === 'analytics' && renderAnalyticsTab()}
           {activeTab === 'products' && renderProductsTab()}
