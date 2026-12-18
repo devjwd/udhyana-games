@@ -1,0 +1,17 @@
+{
+  "name": "Udhyana Games Staff",
+  "short_name": "Udhyana Staff",
+  "start_url": "/staff-mobile",
+  "scope": "/staff-mobile",
+  "display": "standalone",
+  "background_color": "#0c1016",
+  "theme_color": "#d6ff01",
+  "icons": [
+    {
+      "src": "/images/logo.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

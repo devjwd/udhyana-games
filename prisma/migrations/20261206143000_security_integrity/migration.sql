@@ -4,6 +4,6 @@ ALTER TABLE "Booking"
 ADD CONSTRAINT "Booking_no_overlap"
 EXCLUDE USING gist (
   "consoleId" WITH =,
-  tstzrange("startTime", "endTime", '[)') WITH &&
+  tsrange("startTime", "endTime", '[)') WITH &&
 )
 WHERE (status IN ('PENDING', 'CONFIRMED'));

@@ -30,7 +30,7 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
         protocol: 'https',
-        hostname: 'udhyanagames.com',
+        hostname: 'udhyana.com',
       },
     ],
   },

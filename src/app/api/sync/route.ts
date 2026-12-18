@@ -15,7 +15,8 @@ export async function GET() {
     const role = session?.user?.role;
     const isStaff = role === 'ADMIN' || role === 'RECEPTIONIST';
 
-    // Public data: consoles & snacks (no PII)
+    if (!isStaff) return NextResponse.json({ success: false, error: 'Staff sign-in required.' }, { status: 403 });
+
     const [consoles, snacks] = await Promise.all([
       prisma.console.findMany({
         include: { games: { include: { game: true } } },
@@ -33,22 +34,9 @@ export async function GET() {
       games: c.games.map((g) => g.game.name),
     }));
 
-    // PII-containing data: only for authenticated staff
-    if (!isStaff) {
-      return NextResponse.json({
-        success: true,
-        timestamp: new Date().toISOString(),
-        consoles: formattedConsoles,
-        snacks,
-        activeSessions: [],
-        bookings: [],
-        waitlist: [],
-      });
-    }
-
     const [activeSessions, bookings, waitlist] = await Promise.all([
       prisma.gameSession.findMany({
-        where: { status: 'ACTIVE' },
+        where: { status: { in: ['ACTIVE', 'PAUSED'] } },
         include: {
           user: { select: { id: true, name: true, fullName: true, phone: true, rank: true } },
           console: true,
@@ -78,7 +66,7 @@ export async function GET() {
       activeSessions,
       bookings,
       waitlist,
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Internal server error';
     console.error('[API /api/sync GET Error]', error);
@@ -100,82 +88,83 @@ export async function POST(req: NextRequest) {
     switch (action) {
       case 'START_SESSION': {
         const { consoleId, userId, guestName, startTime, endTime, totalAmount, paymentMethod, orderItems, billingType, extraControllers } = payload;
+        return await prisma.$transaction(async (tx) => {
 
-        if (mutationId) {
-          const replayedSession = await prisma.gameSession.findUnique({ where: { clientRef: mutationId } });
-          if (replayedSession) {
-            return NextResponse.json({ success: true, mutationId, session: replayedSession, replayed: true });
+          if (mutationId) {
+            const replayedSession = await tx.gameSession.findUnique({ where: { clientRef: mutationId } });
+            if (replayedSession) {
+              if (totalAmount > 0) {
+                const order = await tx.order.findUnique({ where: { clientRef: mutationId + ':order' } });
+                if (!order) {
+                  return NextResponse.json({ success: false, error: 'A previous sync saved the session without its order. Reconcile this sale before retrying.' }, { status: 409 });
+                }
+              }
+              return NextResponse.json({ success: true, mutationId, session: replayedSession, replayed: true });
+            }
           }
-        }
-        // Upsert/create session
-        const newSession = await prisma.gameSession.create({
-          data: {
-            clientRef: mutationId || null,
-            consoleId,
-            userId: userId || null,
-            guestName: guestName || null,
-            startTime: new Date(startTime),
-            endTime: new Date(endTime),
-            status: 'ACTIVE',
-            billingType: billingType || 'PREPAID',
-            extraControllers: Number(extraControllers) || 0,
-          },
-        });
-
-        // Create billing order if amount > 0
-        let createdOrder = null;
-        if (totalAmount && totalAmount > 0) {
-          createdOrder = await prisma.order.create({
+          const newSession = await tx.gameSession.create({
             data: {
-              clientRef: mutationId ? `${mutationId}:order` : null,
+              clientRef: mutationId || null,
+              consoleId,
               userId: userId || null,
-              totalAmount: parseFloat(totalAmount),
-              paymentMethod: paymentMethod || 'cash',
-              status: 'COMPLETED',
-              pointsRedeemed: payload.pointsRedeemed ? Number(payload.pointsRedeemed) : 0,
-              items: {
-                create: (orderItems || []).map((item: { name: string; price: string | number; quantity?: number; type?: string }) => ({
-                  name: item.name,
-                  price: parseFloat(String(item.price)),
-                  quantity: item.quantity || 1,
-                  type: item.type || 'session',
-                })),
-              },
+              guestName: guestName || null,
+              startTime: new Date(startTime),
+              endTime: new Date(endTime),
+              status: 'ACTIVE',
+              billingType: billingType || 'PREPAID',
+              extraControllers: Number(extraControllers) || 0,
             },
           });
-        }
 
-        // Award loyalty points for prepaid session start
-        if (userId && totalAmount && totalAmount > 0) {
-          try {
+          // Create billing order if amount > 0
+          let createdOrder = null;
+          if (totalAmount && totalAmount > 0) {
+            createdOrder = await tx.order.create({
+              data: {
+                clientRef: mutationId ? `${mutationId}:order` : null,
+                userId: userId || null,
+                totalAmount: parseFloat(totalAmount),
+                paymentMethod: paymentMethod || 'cash',
+                status: 'COMPLETED',
+                pointsRedeemed: payload.pointsRedeemed ? Number(payload.pointsRedeemed) : 0,
+                items: {
+                  create: (orderItems || []).map((item: { name: string; price: string | number; quantity?: number; type?: string }) => ({
+                    name: item.name,
+                    price: parseFloat(String(item.price)),
+                    quantity: item.quantity || 1,
+                    type: item.type || 'session',
+                  })),
+                },
+              },
+            });
+          }
+
+          // Award loyalty points for prepaid session start
+          if (userId && totalAmount && totalAmount > 0) {
             const { spendPerPoint } = await getLoyaltyRates();
             const pointsEarned = Math.floor(parseFloat(totalAmount) / spendPerPoint);
-            await prisma.$transaction(async (tx) => {
-              if (payload.pointsRedeemed && Number(payload.pointsRedeemed) > 0) {
-                await recordLoyaltyTransaction(tx, {
-                  userId,
-                  amount: -Number(payload.pointsRedeemed),
-                  type: 'REDEEMED_GAMETIME',
-                  description: `Offline Session Loyalty Discount (-${payload.pointsRedeemed} XP)`,
-                  orderId: createdOrder?.id,
-                });
-              }
-              if (pointsEarned > 0) {
-                await recordLoyaltyTransaction(tx, {
-                  userId,
-                  amount: pointsEarned,
-                  type: 'EARNED_SPEND',
-                  description: `Offline Session Prepayment (+${pointsEarned} XP)`,
-                  orderId: createdOrder?.id,
-                });
-              }
-            });
-          } catch (syncLoyaltyErr) {
-            console.error('[Sync] Failed to process loyalty points for START_SESSION:', syncLoyaltyErr);
+            if (payload.pointsRedeemed && Number(payload.pointsRedeemed) > 0) {
+              await recordLoyaltyTransaction(tx, {
+                userId,
+                amount: -Number(payload.pointsRedeemed),
+                type: 'REDEEMED_GAMETIME',
+                description: `Offline Session Loyalty Discount (-${payload.pointsRedeemed} XP)`,
+                orderId: createdOrder?.id,
+              });
+            }
+            if (pointsEarned > 0) {
+              await recordLoyaltyTransaction(tx, {
+                userId,
+                amount: pointsEarned,
+                type: 'EARNED_SPEND',
+                description: `Offline Session Prepayment (+${pointsEarned} XP)`,
+                orderId: createdOrder?.id,
+              });
+            }
           }
-        }
 
-        return NextResponse.json({ success: true, mutationId, session: newSession });
+          return NextResponse.json({ success: true, mutationId, session: newSession });
+        }, { isolationLevel: 'Serializable' });
       }
 
       case 'START_POSTPAID_SESSION': {
@@ -208,140 +197,142 @@ export async function POST(req: NextRequest) {
 
       case 'SETTLE_POSTPAID_SESSION': {
         const { sessionId, totalAmount, paymentMethod, orderItems, pointsToRedeem } = payload;
-        if (mutationId) {
-          const replayedOrder = await prisma.order.findUnique({
-            where: { clientRef: `${mutationId}:order` },
-          });
-          if (replayedOrder) {
-            return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+        return await prisma.$transaction(async (tx) => {
+          if (mutationId) {
+            const replayedOrder = await tx.order.findUnique({
+              where: { clientRef: `${mutationId}:order` },
+            });
+            if (replayedOrder) {
+              return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+            }
           }
-        }
-        const now = new Date();
+          const session = await tx.gameSession.findUnique({ where: { id: sessionId } });
+          if (!session || session.billingType !== 'POSTPAID' || !['ACTIVE', 'PAUSED'].includes(session.status)) {
+            return NextResponse.json({ success: false, error: 'Session cannot be settled. Review its current status.' }, { status: 409 });
+          }
+          const now = new Date();
 
-        const updatedSession = await prisma.gameSession.update({
-          where: { id: sessionId },
-          data: { status: 'COMPLETED', checkedOutAt: now, endTime: now },
-        });
-
-        const parsedAmount = totalAmount ? parseFloat(String(totalAmount)) : 0;
-        let createdOrder = null;
-
-        if (parsedAmount > 0 || (orderItems && orderItems.length > 0)) {
-          createdOrder = await prisma.order.create({
-            data: {
-              clientRef: mutationId ? `${mutationId}:order` : null,
-              userId: updatedSession.userId,
-              totalAmount: parsedAmount,
-              paymentMethod: paymentMethod || 'cash',
-              status: 'COMPLETED',
-              pointsRedeemed: pointsToRedeem ? Number(pointsToRedeem) : 0,
-              items: {
-                create: (orderItems || []).map((item: { name: string; price: string | number; quantity?: number; type?: string }) => ({
-                  name: item.name,
-                  price: parseFloat(String(item.price)),
-                  quantity: item.quantity || 1,
-                  type: item.type || 'session',
-                })),
-              },
-            },
+          const updatedSession = await tx.gameSession.update({
+            where: { id: sessionId },
+            data: { status: 'COMPLETED', checkedOutAt: now, endTime: now },
           });
-        }
 
-        // Process loyalty points and playtime sync
-        if (updatedSession.userId) {
-          try {
+          const parsedAmount = totalAmount ? parseFloat(String(totalAmount)) : 0;
+          let createdOrder = null;
+
+          if (parsedAmount > 0 || (orderItems && orderItems.length > 0)) {
+            createdOrder = await tx.order.create({
+              data: {
+                clientRef: mutationId ? `${mutationId}:order` : null,
+                userId: updatedSession.userId,
+                totalAmount: parsedAmount,
+                paymentMethod: paymentMethod || 'cash',
+                status: 'COMPLETED',
+                pointsRedeemed: pointsToRedeem ? Number(pointsToRedeem) : 0,
+                items: {
+                  create: (orderItems || []).map((item: { name: string; price: string | number; quantity?: number; type?: string }) => ({
+                    name: item.name,
+                    price: parseFloat(String(item.price)),
+                    quantity: item.quantity || 1,
+                    type: item.type || 'session',
+                  })),
+                },
+              },
+            });
+          }
+
+          // Process loyalty points and playtime sync
+          if (updatedSession.userId) {
             const { spendPerPoint, pointsPerHour } = await getLoyaltyRates();
             const startMs = updatedSession.startTime.getTime();
             const durationHours = Math.max(1, Math.ceil((now.getTime() - startMs) / (1000 * 3600)));
 
-            await prisma.$transaction(async (tx) => {
-              if (pointsToRedeem && Number(pointsToRedeem) > 0) {
-                await recordLoyaltyTransaction(tx, {
-                  userId: updatedSession.userId!,
-                  amount: -Number(pointsToRedeem),
-                  type: 'REDEEMED_GAMETIME',
-                  description: `Offline Settle Discount (-${pointsToRedeem} XP)`,
-                  orderId: createdOrder?.id,
-                });
-              }
-
-              const spendPts = parsedAmount > 0 ? Math.floor(parsedAmount / spendPerPoint) : 0;
-              const playPts = durationHours * pointsPerHour;
-
-              if (playPts > 0) {
-                await recordLoyaltyTransaction(tx, {
-                  userId: updatedSession.userId!,
-                  amount: playPts,
-                  type: 'EARNED_PLAYTIME',
-                  description: `Offline Playtime Reward: ${durationHours}h (+${playPts} XP)`,
-                  orderId: createdOrder?.id,
-                });
-              }
-
-              if (spendPts > 0) {
-                await recordLoyaltyTransaction(tx, {
-                  userId: updatedSession.userId!,
-                  amount: spendPts,
-                  type: 'EARNED_SPEND',
-                  description: `Offline Payment Reward (+${spendPts} XP)`,
-                  orderId: createdOrder?.id,
-                });
-              }
-
-              await tx.user.update({
-                where: { id: updatedSession.userId! },
-                data: {
-                  sessionsCount: { increment: 1 },
-                  playtimeHours: { increment: durationHours },
-                }
+            if (pointsToRedeem && Number(pointsToRedeem) > 0) {
+              await recordLoyaltyTransaction(tx, {
+                userId: updatedSession.userId!,
+                amount: -Number(pointsToRedeem),
+                type: 'REDEEMED_GAMETIME',
+                description: `Offline Settle Discount (-${pointsToRedeem} XP)`,
+                orderId: createdOrder?.id,
               });
-            });
-          } catch (syncLoyaltyErr) {
-            console.error('[Sync] Failed to process loyalty points for SETTLE_POSTPAID_SESSION:', syncLoyaltyErr);
-          }
-        }
+            }
 
-        return NextResponse.json({ success: true, mutationId, session: updatedSession });
+            const spendPts = parsedAmount > 0 ? Math.floor(parsedAmount / spendPerPoint) : 0;
+            const playPts = durationHours * pointsPerHour;
+
+            if (playPts > 0) {
+              await recordLoyaltyTransaction(tx, {
+                userId: updatedSession.userId!,
+                amount: playPts,
+                type: 'EARNED_PLAYTIME',
+                description: `Offline Playtime Reward: ${durationHours}h (+${playPts} XP)`,
+                orderId: createdOrder?.id,
+              });
+            }
+
+            if (spendPts > 0) {
+              await recordLoyaltyTransaction(tx, {
+                userId: updatedSession.userId!,
+                amount: spendPts,
+                type: 'EARNED_SPEND',
+                description: `Offline Payment Reward (+${spendPts} XP)`,
+                orderId: createdOrder?.id,
+              });
+            }
+
+            await tx.user.update({
+              where: { id: updatedSession.userId! },
+              data: {
+                sessionsCount: { increment: 1 },
+                playtimeHours: { increment: durationHours },
+              }
+            });
+          }
+
+          return NextResponse.json({ success: true, mutationId, session: updatedSession });
+        }, { isolationLevel: 'Serializable' });
       }
 
       case 'EXTEND_SESSION': {
         const { sessionId, newEndTime, additionalAmount, paymentMethod, itemName } = payload;
-        if (mutationId) {
-          const replayedOrder = await prisma.order.findUnique({
-            where: { clientRef: `${mutationId}:order` },
-          });
-          if (replayedOrder) {
-            return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+        return await prisma.$transaction(async (tx) => {
+          if (mutationId) {
+            const replayedOrder = await tx.order.findUnique({
+              where: { clientRef: `${mutationId}:order` },
+            });
+            if (replayedOrder) {
+              return NextResponse.json({ success: true, mutationId, order: replayedOrder, replayed: true });
+            }
           }
-        }
-        const updatedSession = await prisma.gameSession.update({
-          where: { id: sessionId },
-          data: { endTime: new Date(newEndTime) },
-        });
-
-        if (additionalAmount && additionalAmount > 0) {
-          await prisma.order.create({
-            data: {
-              clientRef: mutationId ? `${mutationId}:order` : null,
-              userId: updatedSession.userId,
-              totalAmount: parseFloat(additionalAmount),
-              paymentMethod: paymentMethod || 'cash',
-              status: 'COMPLETED',
-              items: {
-                create: [
-                  {
-                    name: itemName || 'Session Extension',
-                    price: parseFloat(additionalAmount),
-                    quantity: 1,
-                    type: 'session',
-                  },
-                ],
-              },
-            },
+          const updatedSession = await tx.gameSession.update({
+            where: { id: sessionId },
+            data: { endTime: new Date(newEndTime) },
           });
-        }
 
-        return NextResponse.json({ success: true, mutationId, session: updatedSession });
+          if (additionalAmount && additionalAmount > 0) {
+            await tx.order.create({
+              data: {
+                clientRef: mutationId ? `${mutationId}:order` : null,
+                userId: updatedSession.userId,
+                totalAmount: parseFloat(additionalAmount),
+                paymentMethod: paymentMethod || 'cash',
+                status: 'COMPLETED',
+                items: {
+                  create: [
+                    {
+                      name: itemName || 'Session Extension',
+                      price: parseFloat(additionalAmount),
+                      quantity: 1,
+                      type: 'session',
+                    },
+                  ],
+                },
+              },
+            });
+          }
+
+          return NextResponse.json({ success: true, mutationId, session: updatedSession });
+        }, { isolationLevel: 'Serializable' });
       }
 
       case 'END_SESSION': {
@@ -402,7 +393,7 @@ export async function POST(req: NextRequest) {
       }
 
       case 'CREATE_ORDER': {
-        const { userId, totalAmount, paymentMethod, items } = payload;
+        const { userId, paymentMethod, items } = payload;
         if (mutationId) {
           const replayedOrder = await prisma.order.findUnique({ where: { clientRef: mutationId } });
           if (replayedOrder) {

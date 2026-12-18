@@ -9,13 +9,15 @@ function constantTimeEqual(a: string, b: string): boolean {
   return timingSafeEqual(aDigest, bDigest);
 }
 
-export async function isTerminalAuthorized(req: NextRequest): Promise<boolean> {
+export function hasTerminalSecret(req: NextRequest): boolean {
   const configuredSecret = process.env.TERMINAL_SECRET?.trim();
   const suppliedSecret = req.headers.get('x-terminal-secret')?.trim();
 
-  if (configuredSecret && suppliedSecret && constantTimeEqual(suppliedSecret, configuredSecret)) {
-    return true;
-  }
+  return Boolean(configuredSecret && suppliedSecret && constantTimeEqual(suppliedSecret, configuredSecret));
+}
+
+export async function isTerminalAuthorized(req: NextRequest): Promise<boolean> {
+  if (hasTerminalSecret(req)) return true;
 
   try {
     const session = await getServerSession(authOptions);

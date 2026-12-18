@@ -1,0 +1,201 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { signIn, signOut, useSession } from 'next-auth/react';
+import Image from 'next/image';
+import styles from './staff-mobile.module.css';
+
+type Station = { id: string; name: string; rate: number | null; games: string[] };
+type Snack = { id: string; name: string; price: number };
+type Session = { addons:(Snack & {quantity:number})[]; tabVersion:number; pausedMs:number; pausedAt:string|null; gameTitle:string|null; id: string; consoleId: string; playerName: string; startTime: string; endTime: string; status: string; pausedRemainingSeconds: number; billingType: string; extraControllers: number };
+type Booking = { id: string; consoleId: string; playerName: string; startTime: string; endTime: string; checkInTotal: number; status: string };
+type QueueEntry = { id: string; name: string; requested: string; createdAt: string };
+type Receipt = { id: string; totalAmount: number; paymentMethod: string; createdAt: string; customerName: string; items: { name: string; price: number; quantity: number }[] };
+type Live = { consoles: Station[]; snacks: Snack[]; activeSessions: Session[]; upcomingBookings: Booking[]; baseRate: number; extraControllerRate: number };
+const price = (n: number) => 'PKR ' + n.toLocaleString('en-US');
+
+export default function StaffMobile() {
+  const { data: auth, status } = useSession();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [live, setLive] = useState<Live | null>(null);
+  const [view, setView] = useState<'home' | 'start' | 'session' | 'checkout' | 'bookings' | 'queue' | 'receipts' | 'tabs' | 'bills' | 'move' | 'extend' | 'items' | 'cafe'>('home');
+  const [queue, setQueue] = useState<QueueEntry[]>([]);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [queueName, setQueueName] = useState('');
+  const [queueStation, setQueueStation] = useState('');
+  const [selected, setSelected] = useState('');
+  const [name, setName] = useState('');
+  const [game, setGame] = useState('');
+  const [minutes, setMinutes] = useState(60);
+  const [controllers, setControllers] = useState(0);
+  const [payNow, setPayNow] = useState(true);
+  const [method, setMethod] = useState<'cash' | 'card'>('cash');
+  const [basket,setBasket]=useState<Record<string,number>>({});
+  const [version,setVersion]=useState(0);
+  const [discount,setDiscount]=useState(0);
+  const [tender,setTender]=useState('');
+  const [phone,setPhone]=useState('');
+  const generation=useRef(0);
+  const offset=useRef(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [lastOrder, setLastOrder] = useState('');
+  const [clock, setClock] = useState(0);
+  const inFlight = useRef(false);
+  const lastSync=useRef(0);
+
+  const refresh = async () => {
+    const sequence=++generation.current;
+    const [result, history] = await Promise.all([
+      fetch('/api/terminal?action=catalog-and-live', { cache:'no-store',signal:AbortSignal.timeout(10000) }),
+      fetch('/api/terminal?action=history', { cache:'no-store',signal:AbortSignal.timeout(10000) }),
+    ]);
+    const [data, prior] = await Promise.all([result.json(), history.json()]);
+    if(sequence!==generation.current)return;
+    if (!result.ok || !data.success) throw new Error(data.error || 'Could not load Reception data');
+    if (!history.ok || !prior.success) throw new Error(prior.error || 'Could not load receipts');
+    if(!Array.isArray(data.waitlist)||!data.activeSessions.every((s:Session)=>Array.isArray(s.addons)))throw Error('Update the Reception server before using this app.');
+    lastSync.current=Date.now();
+    setLive(data);
+    setQueue(data.waitlist);
+    offset.current=Date.parse(data.timestamp)-Date.now();setClock(Date.parse(data.timestamp));
+    setReceipts(prior.recentOrders);
+    setError('');
+  };
+  useEffect(() => {
+    if (status !== 'authenticated') return;
+    const initial = window.setTimeout(() => refresh().catch(e => setError(e.message)), 0);
+    const poll = setInterval(() => {if(!inFlight.current&&!document.hidden)refresh().catch(e => setError(e.message))}, 5000);
+    const tick = setInterval(() => setClock(Date.now()+offset.current), 1000);
+    return () => { clearTimeout(initial); clearInterval(poll); clearInterval(tick); };
+  }, [status]);
+
+  const write = async (body: Record<string, unknown>, next: typeof view = 'home') => {
+    if (inFlight.current) return;
+    if (error || Date.now()-lastSync.current>20000) {setError('Refresh Reception before saving.');return;}
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      const { mutationId: _unused, ...operation } = body;
+      const key='desk.pending.'+auth?.user?.id;
+      if (_unused) {
+        const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(operation)));
+        const signature=Array.from(new Uint8Array(hash)).join('.');
+        const previous=JSON.parse(localStorage.getItem(key)||'null');
+        const id=previous?.signature===signature?previous.id:crypto.randomUUID();
+        localStorage.setItem(key,JSON.stringify({signature,id}));
+        body={...operation,mutationId:id};
+      }
+      const result = await fetch('/api/terminal', { method: 'POST',signal:AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await result.json();
+      if (!result.ok || !data.success) throw new Error(data.error || 'Reception rejected the action');
+      setLastOrder(data.orderId||data.order?.id||'');
+      setQueueName('');setTender('');setDiscount(0);
+      if(_unused)localStorage.removeItem(key);
+      setView(next);
+      try { await refresh(); }
+      catch (e) { setError('Saved, but the latest Reception view could not load. Refresh before the next action. ' + (e instanceof Error ? e.message : '')); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Action failed'); }
+    finally { inFlight.current = false; setBusy(false); }
+  };
+  const station = live?.consoles.find(c => c.id === selected);
+  const session = live?.activeSessions.find(s => s.id === selected);
+  const remaining = (s: Session) => s.status==='PAUSED'?s.pausedRemainingSeconds:Math.max(0, Math.ceil((new Date(s.endTime).getTime() - clock) / 1000));
+  const time = (n: number) => [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60].map(v => String(v).padStart(2, '0')).join(':');
+  const available = (c: Station) => !queue.some(q => q.requested === c.id) && !live?.activeSessions.some(s => s.consoleId === c.id) && !live?.upcomingBookings.some(b => b.consoleId === c.id && b.status === 'CONFIRMED' && new Date(b.startTime).getTime() < clock + (view==='start'?minutes||30:30) * 60000 && new Date(b.endTime).getTime() > clock);
+  const rate = station?.rate ?? live?.baseRate ?? 300;
+  const amount = Math.round((rate * minutes / 60 + controllers * (live?.extraControllerRate ?? 100))*100)/100;
+  const current=live?.consoles.find(c=>c.id===session?.consoleId)
+  const stationName=current?.name
+  const sessionRate=current?.rate??live?.baseRate??0
+  const post=session?.billingType==='POSTPAID'
+  const ms=session?Math.max(0,(session.pausedAt?Date.parse(session.pausedAt):clock)-Date.parse(session.startTime)-session.pausedMs):0
+  const elapsed=Math.floor(ms/1000)
+  const charge=post&&session?Math.ceil(Math.max(.5,ms/3600000)*sessionRate+session.extraControllers*(live?.extraControllerRate??0)):0
+  const subtotal=charge+(session?.addons.reduce((n,x)=>n+x.price*x.quantity,0)??0)
+  const due=Math.round((subtotal-Math.round(subtotal*(view==='checkout'?discount:0)/100))*100)/100
+  const bill=<div className={styles.card}>
+    <div className={styles.row}><b className={styles.grow}>{stationName} · {session?.extraControllers||0} extra controllers</b>{post?price(charge):'Paid'}</div>
+    {session?.addons.map(x=><div key={x.id} className={styles.row}><span className={styles.grow}>{x.quantity} × {x.name}</span>{price(x.quantity*x.price)}</div>)}
+    <div className={styles.row}><b className={styles.grow}>Due</b><strong>{price(due)}</strong></div>
+  </div>
+  const cart=(live?.snacks||[]).filter(x=>basket[x.id]>0).map(x=>({...x,type:'snack',quantity:basket[x.id]}))
+  const cartTotal=Math.round(cart.reduce((n,x)=>n+x.price*x.quantity,0)*100)/100
+  const payment=<><label>Payment method</label><div className={styles.choices}>{(['cash','card'] as const).map(m=><button key={m} className={method===m?styles.active:''} onClick={()=>setMethod(m)}>{m}</button>)}</div></>
+  const nextFree=live?.activeSessions.filter(s=>s.billingType!=='POSTPAID'&&s.status==='ACTIVE').sort((a,b)=>remaining(a)-remaining(b))[0]
+  const title=({home:'',start:'Start session',session:stationName,checkout:'Collect payment',bills:'Checkout',queue:'Queue',receipts:'Receipts',tabs:'Active tabs',bookings:'Bookings',move:'Move station',extend:'Extend session',items:'Add-ons',cafe:'Café sale'})[view]
+
+  if (status === 'loading') return <div className={styles.shell}>Loading staff access…</div>;
+  if (status === 'unauthenticated' || !['ADMIN', 'RECEPTIONIST'].includes(auth?.user?.role || '')) return <div className={styles.shell}><header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /></header><main><h1>Staff sign in</h1><form onSubmit={async e => { e.preventDefault(); setLoginError(''); const result = await signIn('credentials', { username, password, redirect: false }); if (result?.error) setLoginError('Check your staff credentials'); }}><label>Staff username</label><input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /><label>Password</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /><button className={styles.primary}>Sign in</button>{loginError && <p role="alert">{loginError}</p>}</form>{status === 'authenticated' && <button onClick={() => signOut({callbackUrl:'/staff-mobile'})}>Use another account</button>}</main></div>;
+  return <div className={styles.shell}>
+    <header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /><span>STAFF</span><button onClick={() => signOut({callbackUrl:'/staff-mobile'})} aria-label="Sign out">Sign out</button></header>
+    <main>
+      {view!=='home'&&<><button className={styles.back} onClick={()=>setView(session&&['items','move','extend','checkout'].includes(view)?'session':'home')} aria-label="Back">←</button><h1>{title}</h1></>}
+      {error && <p className={styles.error} role="alert">{error} <button onClick={() => refresh().catch(e => setError(e.message))}>Retry</button></p>}
+      {!live && <p>Connecting to Reception…</p>}
+      {view === 'home' && live && <>
+        {nextFree&&<button style={{color:remaining(nextFree)<=300?'#ffb865':'white'}} className={styles.hero} onClick={()=>{setSelected(nextFree.id);setView('session')}}><div><small>{remaining(nextFree)?'NEXT STATION FREE':'TIME UP · REVIEW'}</small><b>{live.consoles.find(c=>c.id===nextFree.consoleId)?.name}</b></div><strong>{time(remaining(nextFree))}</strong></button>}
+        <div className={styles.caption}>STATIONS <button onClick={() => refresh().catch(e => setError(e.message))}>↻ Refresh</button></div>
+        <div className={styles.card}>{live.consoles.map(c => { const s = live.activeSessions.find(x => x.consoleId === c.id); const waiting = queue.find(q => q.requested === c.id); return <div className={styles.row} key={c.id}><span className={styles.icon}>🎮</span><div className={styles.grow}><b>{c.name}</b><small>{s ? s.playerName + ' · ' + (s.billingType === 'POSTPAID' ? 'Open tab' : time(remaining(s)) + ' left') : waiting ? waiting.name + ' waiting for approval' : available(c) ? 'Available · ' + price(c.rate ?? live.baseRate) + '/hr' : 'Reserved'}</small></div><button onClick={() => { setName('');setPhone('');setGame('');setControllers(0);setSelected(s?.id || c.id); setView(s ? 'session' : waiting ? 'queue' : 'start'); }} disabled={!s && !waiting && !available(c)}>{s ? 'Open' : waiting ? 'Queue' : 'Start'}</button></div>; })}</div>
+        <div className={styles.choices}><button onClick={()=>{setBasket({});setView('cafe')}}>Café sale</button><button onClick={()=>setView('queue')}>＋ Add to queue</button></div>
+        <button className={styles.secondary} onClick={() => setView('bookings')}>Online bookings · {live.upcomingBookings.length}</button>
+      </>}
+      {view === 'tabs' && live && <>{live.activeSessions.length ? <div className={styles.card}>{live.activeSessions.map(s => <div className={styles.row} key={s.id}><div className={styles.grow}><b>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · {s.billingType === 'POSTPAID' ? 'Pay at checkout' : 'Paid at start'} · {s.status}</small></div><button onClick={()=>{setSelected(s.id);setView('session');}}>Open</button></div>)}</div> : <p>No active sessions.</p>}</>}
+      {view === 'bills' && live && <>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').length ? <div className={styles.card}>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').map(s=><div className={styles.row} key={s.id}><div className={styles.grow}><b>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · Open tab</small></div><button onClick={()=>{setDiscount(0);setTender('');setSelected(s.id);setView('checkout');}}>Collect</button></div>)}</div> : <p>No open tabs to settle.</p>}<button className={styles.secondary} onClick={()=>setView('receipts')}>View today’s receipts</button></>}
+      {view === 'start' && station && live && <><div className={styles.card}><div className={styles.row}><b>{station.name}</b><span>{price(rate)}/hr</span></div></div><label>Player name</label><input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Walk-in" /><label>Phone · optional</label><input type="tel" value={phone} onChange={e=>setPhone(e.target.value)}/><label>Game</label><select value={game} onChange={e => setGame(e.target.value)}><option value="">Select game</option>{station.games.map(g => <option key={g}>{g}</option>)}</select><label>Payment timing</label><div className={styles.choices}><button className={payNow ? styles.active : ''} onClick={() => { setPayNow(true); if (!minutes) setMinutes(60); }}>Pay now</button><button className={!payNow ? styles.active : ''} onClick={() => { setPayNow(false); setMinutes(0); }}>Pay at checkout</button></div>{payNow && <><label>Duration</label><div className={styles.choices}>{[30,60,120,180,240].map(m => <button key={m} className={minutes === m ? styles.active : ''} onClick={() => setMinutes(m)}>{m < 60 ? m + ' min' : m / 60 + ' hr'}</button>)}</div></>}<label>Extra controllers</label><div className={styles.choices}>{[0,1,2,3].map(n => <button key={n} className={controllers === n ? styles.active : ''} onClick={() => setControllers(n)}>{n ? '+' + n : 'None'}</button>)}</div>{payNow && <><label>Method</label><div className={styles.choices}>{(['cash','card'] as const).map(m => <button key={m} className={method === m ? styles.active : ''} onClick={() => setMethod(m)}>{m}</button>)}</div></>}<p>{payNow ? price(amount) : 'Open session · final time billed at checkout'}</p><button className={styles.primary} disabled={busy||!available(station)} onClick={() => write(payNow ? { action:'CHECKOUT', mutationId:crypto.randomUUID(), cartItems:[{ type:'session', name:station.name + ' session', quantity:1 }], walkInPhone:phone,sessionData:[{ consoleId:station.id,gameTitle:game, playerName:name.trim() || 'Walk-in', durationSeconds:minutes*60, extraControllers:controllers }], walkInName:name.trim() || 'Walk-in', paymentMethod:method, totalAmount:amount } : { action:'START_POSTPAID', mutationId:crypto.randomUUID(), consoleId:station.id,gameTitle:game, guestName:name.trim() || 'Walk-in', extraControllers:controllers }, 'home')}>{busy ? 'Saving…' : payNow ? 'Record payment & start' : 'Start open session'}</button></>}
+      {view==='session' && session && live && <>
+        <div className={styles.hero}><div><small>{session.status==='PAUSED'?'PAUSED':post?'ELAPSED':'TIME LEFT'}</small><b>{stationName}</b></div><strong>{time(post?elapsed:remaining(session))}</strong></div>
+        <div className={styles.caption}><div>{session.playerName}<small>{post?'Pay at checkout':'Paid at start'} · {session.gameTitle}</small></div>
+          <button className={styles.addons} onClick={()=>{setBasket(Object.fromEntries(session.addons.map(x=>[x.id,x.quantity])));setVersion(session.tabVersion);setView('items')}}>＋ Add-ons</button></div>
+        {bill}
+        <div className={styles.choices}>
+          <button disabled={busy} onClick={()=>write({action:session.status==='PAUSED'?'RESUME':'PAUSE',sessionId:session.id},'session')}>{session.status==='PAUSED'?'Resume':'Pause'}</button>
+          {!post&&<button onClick={()=>setView('extend')}>＋ 30 min</button>}
+          <button onClick={()=>setView('move')}>Move</button>
+        </div>
+        <button className={styles.primary} onClick={()=>{setDiscount(0);setTender('');setView('checkout')}}>End session →</button>
+      </>}
+      {view==='extend'&&session&&<>
+        <p>{stationName} · {session.playerName} · 30 min</p>{payment}
+        <button className={styles.primary} disabled={busy} onClick={()=>write({action:'EXTEND',sessionId:session.id,addedSeconds:1800,addedPrice:sessionRate/2,paymentMethod:method,mutationId:true},'session')}>Record {price(sessionRate/2)} & extend</button>
+      </>}
+      {view==='move'&&live&&session&&<>{live.consoles.filter(available).map(c=><button className={styles.secondary} disabled={busy} key={c.id} onClick={()=>write({action:'TRANSFER',sessionId:session.id,toConsoleId:c.id},'session')}>Move to {c.name} · {price(c.rate??live.baseRate)}/hr</button>)}{!live.consoles.some(available)&&<p>No available station.</p>}</>}
+      {(view==='items'||view==='cafe')&&live&&<>
+        <div className={styles.card}>{live.snacks.map(x=><div className={styles.row} key={x.id}>
+          <div className={styles.grow}>{x.name}<small>{price(x.price)}</small></div>
+          <button disabled={!basket[x.id]} onClick={()=>setBasket({...basket,[x.id]:basket[x.id]-1})}>−</button>{basket[x.id]||0}
+          <button disabled={basket[x.id]>=99} onClick={()=>setBasket({...basket,[x.id]:(basket[x.id]||0)+1})}>＋</button>
+        </div>)}</div>
+        {view==='cafe'&&payment}
+        <button disabled={busy||(view==='cafe'?!cart.length:!session||session.tabVersion!==version)} className={styles.primary} onClick={()=>view==='items'?write({action:'TAB_ITEMS',sessionId:session?.id,version,items:cart},'session'):write({action:'CHECKOUT',cartItems:cart,totalAmount:cartTotal,paymentMethod:method,mutationId:true},'receipts')}>{view==='items'?'Save add-ons':'Record sale'} · {price(cartTotal)}</button>
+        {view==='items'&&session?.tabVersion!==version&&<p>Tab changed. Reopen add-ons.</p>}
+      </>}
+      {view==='checkout'&&session&&<>
+        <p>{stationName} · {session.playerName}</p>{bill}
+        {subtotal>0&&<><label>Discount</label><div className={styles.choices}>{[0,10,20].map(n=><button key={n} className={discount===n?styles.active:''} onClick={()=>setDiscount(n)}>{n}%</button>)}</div>{payment}
+        {method==='cash'&&<><label>Cash received</label><input type="number" min={0} value={tender} placeholder="Exact cash" onChange={e=>setTender(e.target.value)}/>{tender&&<p>{Number(tender)<due?'Short by ':'Change '}{price(Math.abs(Number(tender)-due))}</p>}</>}</>}
+        <button className={styles.primary} disabled={busy||!!(due&&method==='cash'&&tender&&Number(tender)<due)} onClick={()=>write({action:'TAB_SETTLE',mutationId:true,sessionId:session.id,version:session.tabVersion,discount,paymentMethod:method,quotedTotal:due},subtotal?'receipts':'home')}>{due?'Record '+price(due)+' & end':'End paid session'}</button>
+      </>}
+      {['session','checkout','move','extend'].includes(view)&&!session&&<p>This session has closed. Check receipts before collecting payment.</p>}
+      {view === 'bookings' && live && <>{live.upcomingBookings.length ? <div className={styles.card}>{live.upcomingBookings.map(b => <div className={styles.row} key={b.id}><div className={styles.grow}><b>{b.playerName}</b><small>{live.consoles.find(c=>c.id===b.consoleId)?.name} · {new Date(b.startTime).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · {price(b.checkInTotal)}</small></div><button disabled={busy} onClick={() => confirm('Check in '+b.playerName+' and record '+price(b.checkInTotal)+' by '+method+'?') && write({action:'BOOKING',bookingId:b.id,operation:'CHECK_IN',paymentMethod:method,quotedTotal:b.checkInTotal},'bookings')}>Check in</button></div>)}</div> : <p>No upcoming bookings.</p>}<div className={styles.choices}>{(['cash','card'] as const).map(m => <button key={m} className={method===m?styles.active:''} onClick={()=>setMethod(m)}>{m}</button>)}</div></>}
+      {view === 'queue' && live && <>
+        <p>Players start only after staff approval. Checkout the current player first.</p>
+        {live.consoles.map(c => {
+          const entries = queue.filter(q => q.requested === c.id);
+          const active = live.activeSessions.find(s => s.consoleId === c.id);
+          const booking = live.upcomingBookings.find(b => b.consoleId === c.id && b.status === 'CONFIRMED' && new Date(b.startTime).getTime() <= clock + 1800000 && new Date(b.endTime).getTime() > clock);
+          return entries.length ? <div key={c.id}><label>{c.name}</label><div className={styles.card}>{entries.map((q, index) => {
+            const estimate=index?index+' ahead':active?.status==='PAUSED'?'Paused':active?.billingType==='POSTPAID'?'Open session ahead':active?'Est. '+time(remaining(active)):'Ready for approval';
+            return <div className={styles.row} key={q.id}><div className={styles.grow}><b>{index + 1}. {q.name}</b><small>Waited {time(Math.max(0,Math.floor((clock-new Date(q.createdAt).getTime())/1000)))} · {booking ? 'Booking ahead' : estimate}</small></div>{index === 0 && !active && !booking ? <button disabled={busy} onClick={() => confirm('Start a pay-on-exit session for '+q.name+'?') && write({action:'WAITLIST_START',id:q.id,consoleId:c.id,mutationId:crypto.randomUUID()},'home')}>Approve</button> : null}<button disabled={busy} aria-label={'Remove '+q.name} onClick={() => confirm('Remove '+q.name+' from the queue?') && write({action:'WAITLIST_CANCEL',id:q.id},'queue')}>×</button></div>;
+          })}</div></div> : null;
+        })}
+        <label>Player name</label><input value={queueName} onChange={e=>setQueueName(e.target.value)} maxLength={80} placeholder="Player waiting" />
+        <label>Requested station</label><select value={queueStation} onChange={e=>setQueueStation(e.target.value)}><option value="">Choose station</option>{live.consoles.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select>
+        <button className={styles.primary} disabled={busy || !queueName.trim() || !queueStation} onClick={async()=>{await write({action:'WAITLIST_ADD',mutationId:true,name:queueName.trim(),consoleId:queueStation},'queue');}}>Add to queue</button>
+      </>}
+      {view==='receipts'&&<>{lastOrder&&<p>Saved · {lastOrder}</p>}{receipts.map(order=><article key={order.id} className={styles.card}><h2>Udhyana Games</h2><small>#{order.id} · {new Date(order.createdAt).toLocaleString()}</small><p>{order.customerName} · {order.paymentMethod}</p>{order.items.map((item,i)=><div key={i} className={styles.row}><span className={styles.grow}>{item.quantity} × {item.name}</span>{price(item.price*item.quantity)}</div>)}<b>Total · {price(order.totalAmount)}</b><button className={styles.secondary} onClick={e=>{document.querySelectorAll('article').forEach(a=>a.removeAttribute('data-print'));e.currentTarget.closest('article')?.setAttribute('data-print','');window.print()}}>Print receipt</button></article>)}{!receipts.length&&<p>No sales today.</p>}</>}
+    </main><nav>{(['home','tabs','queue','bills'] as const).map(v => <button key={v} className={view === v ? styles.selected : ''} onClick={() => setView(v)}>{v === 'home' ? '⌂ Home' : v === 'tabs' ? '◷ Active tabs' : v === 'queue' ? '♙ Queue' : '▤ Checkout'}</button>)}</nav>
+  </div>;
+}

@@ -131,6 +131,11 @@ model AuthThrottle {
 }
 
 model GameSession {
+  addons                 Json      @default("[]")
+  tabVersion             Int       @default(0)
+  gameTitle              String?
+  pausedAt               DateTime?
+  pausedMs               Int       @default(0)
   id                     String    @id @default(cuid())
   clientRef              String?   @unique
   userId                 String?
