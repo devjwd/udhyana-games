@@ -188,10 +188,53 @@ export default function StaffMobile() {
       {!live && <p>Connecting to Reception…</p>}
       {view === 'home' && live && <>
         {nextFree&&<button style={{color:remaining(nextFree)<=300?'#ffb865':'white'}} className={styles.hero} onClick={()=>{setSelected(nextFree.id);setView('session')}}><div><small>{remaining(nextFree)?'NEXT STATION FREE':'TIME UP · REVIEW'}</small><b>{live.consoles.find(c=>c.id===nextFree.consoleId)?.name}</b></div><strong>{time(remaining(nextFree))}</strong></button>}
-        <div className={styles.caption}>STATIONS <button onClick={() => refresh().catch(e => setError(e.message))}>↻ Refresh</button></div>
-        <div className={styles.card}>{live.consoles.map(c => { const s = live.activeSessions.find(x => x.consoleId === c.id); const waiting = queue.find(q => q.requested === c.id); return <div className={styles.row} key={c.id}><span className={styles.icon}>🎮</span><div className={styles.grow}><b>{c.name}</b><small>{s ? s.playerName + ' · ' + (s.billingType === 'POSTPAID' ? 'Open tab' : time(remaining(s)) + ' left') : waiting ? waiting.name + ' waiting for approval' : available(c) ? 'Available · ' + price(c.rate ?? live.baseRate) + '/hr' : 'Reserved'}</small></div><button onClick={() => { setName('');setPhone('');setGame('');setControllers(0);setSelected(s?.id || c.id); setView(s ? 'session' : waiting ? 'queue' : 'start'); }} disabled={!s && !waiting && !available(c)}>{s ? 'Open' : waiting ? 'Queue' : 'Start'}</button></div>; })}</div>
-        <div className={styles.choices}><button onClick={()=>{setBasket({});setView('cafe')}}>Café sale</button><button onClick={()=>setView('queue')}>＋ Add to queue</button></div>
-        <button className={styles.secondary} onClick={() => setView('bookings')}>Online bookings · {live.upcomingBookings.length}</button>
+        <div className={styles.stationHeading}>
+          <h2>Stations</h2>
+          <button onClick={() => refresh().catch(e => setError(e.message))}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>Refresh
+          </button>
+        </div>
+        <div className={styles.stations}>{live.consoles.map(c => {
+          const s = live.activeSessions.find(x => x.consoleId === c.id);
+          const waiting = queue.find(q => q.requested === c.id);
+          const free = available(c);
+          const paused = s?.status === 'PAUSED';
+          const timed = s && s.billingType !== 'POSTPAID';
+          const seconds = timed ? remaining(s) : 0;
+          const state = paused ? 'paused' : timed && seconds <= 300 ? 'ending' : s ? 'playing' : waiting ? 'waiting' : free ? 'free' : 'reserved';
+          const label = paused ? 'Paused' : timed ? (seconds ? time(seconds) + ' left' : 'Time up') : s ? 'Open tab' : waiting ? 'Needs approval' : free ? 'Available' : 'Reserved';
+          const action = s ? 'Open' : waiting ? 'Queue' : free ? 'Start' : 'Booked';
+          return <div className={styles.station} key={c.id} data-state={state}>
+            <span className={styles.device}>
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {/steering|wheel|racing|sim rig/i.test(c.name)
+                  ? <><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="2.5"/><path d="M2.8 10h7.7m3 0h7.7M12 15v6"/></>
+                  : <path d="M7 6h10c3 0 4 3 5 10 .4 3-2 4-4 2l-3-3H9l-3 3c-2 2-4.4 1-4-2C3 9 4 6 7 6ZM6 11h4M8 9v4m7-1h.1m2-2h.1"/>}
+              </svg>
+            </span>
+            <div className={styles.stationInfo}>
+              <h3>{c.name}</h3>
+              <div><b>{label}</b>
+                {s ? <span>{paused && timed && time(seconds) + ' · '}{s.playerName}</span>
+                  : waiting ? <span>{waiting.name}</span> : free ? <span>{price(c.rate ?? live.baseRate)}/hr</span> : null}
+              </div>
+            </div>
+            <button aria-label={action + ' ' + c.name} onClick={()=>{
+              setName('');setPhone('');setGame('');setControllers(0);setSelected(s?.id || c.id);
+              setView(s ? 'session' : waiting ? 'queue' : 'start');
+            }} disabled={!s && !waiting && !free}>{action}</button>
+          </div>;
+        })}</div>
+        <div className={styles.shortcuts}>
+          <button onClick={()=>{setBasket({});setView('cafe')}}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 6h2a3 3 0 0 1 0 6h-2M3 21h15"/></svg>Café sale
+          </button>
+          <button onClick={()=>setView('queue')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>Add to queue</button>
+          <button onClick={() => setView('bookings')}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4"/></svg>
+            Online bookings <b>{live.upcomingBookings.length}</b>
+          </button>
+        </div>
       </>}
       {view === 'tabs' && live && <>{live.activeSessions.length ? <div className={styles.card}>{live.activeSessions.map(s => <div className={styles.row} key={s.id}><div className={styles.grow}><b>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · {s.billingType === 'POSTPAID' ? 'Pay at checkout' : 'Paid at start'} · {s.status}</small></div><button onClick={()=>{setSelected(s.id);setView('session');}}>Open</button></div>)}</div> : <p>No active sessions.</p>}</>}
       {view === 'bills' && live && <>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').length ? <div className={styles.card}>{live.activeSessions.filter(s=>s.billingType==='POSTPAID').map(s=><div className={styles.row} key={s.id}><div className={styles.grow}><b>{s.playerName}</b><small>{live.consoles.find(c=>c.id===s.consoleId)?.name} · Open tab</small></div><button onClick={()=>{setDiscount(0);setTender('');setSelected(s.id);setView('checkout');}}>Collect</button></div>)}</div> : <p>No open tabs to settle.</p>}<button className={styles.secondary} onClick={()=>setView('receipts')}>View today’s receipts</button></>}

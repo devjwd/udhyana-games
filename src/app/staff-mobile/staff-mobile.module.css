@@ -40,6 +40,41 @@
 .shell nav button{font-size:12px;padding:4px;min-width:0}
 .shell .grow,.shell .caption{overflow-wrap:anywhere}
 .caption small{display:block;margin-top:5px}
+.stationHeading,.stationHeading button,.shortcuts button {display:flex;align-items:center;gap:8px}
+.stationHeading {justify-content:space-between;margin:12px 0 8px}
+.stationHeading h2 {font-size:20px;letter-spacing:-.02em}
+.stationHeading button {font-size:14px;background:none;border:0;color:#d6ff01;padding:6px}
+.stations {display:grid;gap:10px}
+.station {
+  --tone:#6eeabb;
+  --tint:#18382f;
+  display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:12px;
+  background:#151d24;border:1px solid #32404b;border-radius:15px;padding:16px 13px;
+}
+.station[data-state=playing] {--tone:#7edaff;--tint:#14384b;background:#122430;border-color:#30637e}
+.station[data-state=ending] {--tone:#ffad88;--tint:#48291e;background:#291d1c;border-color:#854938}
+.station:is([data-state=paused],[data-state=waiting]) {--tone:#ffcf72;--tint:#42351c;border-color:#705837}
+.station[data-state=reserved] {--tone:#d3baff;--tint:#35284e}
+.device {display:grid;place-items:center;width:42px;height:44px;border-radius:11px;background:var(--tint);color:var(--tone)}
+.stationInfo {overflow-wrap:anywhere}
+.stationInfo h3 {font-size:17px;font-weight:700;line-height:1.25;letter-spacing:-.015em}
+.stationInfo div {margin-top:6px;display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;font-size:14px;line-height:1.35;color:#d2deea}
+.stationInfo b {display:inline-flex;align-items:center;gap:6px;color:var(--tone);font-variant-numeric:tabular-nums}
+.stationInfo b::before {content:"";width:7px;height:7px;background:currentColor;border-radius:50%;flex:none}
+.station:is([data-state=playing],[data-state=ending]) b {font-size:16px}
+.station button {min-width:72px;min-height:46px;color:var(--tone);background:var(--tint);border-color:var(--tone);font-size:15px}
+.station[data-state=free] button {background:#d6ff01;border-color:#d6ff01;color:#101600}
+.station button:disabled {opacity:1;border-color:transparent}
+.shortcuts {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.shortcuts button {justify-content:center;min-height:52px;padding:9px 6px;border-color:#384654;font-size:15px}
+.shortcuts svg {width:21px;height:21px;flex:none;fill:none;stroke:#d6ff01;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.shortcuts button:last-child {grid-column:1/-1}
+.shortcuts b {color:#d6ff01;background:#303e22;border-radius:8px;padding:2px 9px}
+@media(max-width:385px){
+  .station {grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .device {display:none}
+  .shortcuts button {gap:5px;font-size:14px}
+}
 .shell strong{color:#d6ff01}
 @media print{
  @page{margin:3mm}
