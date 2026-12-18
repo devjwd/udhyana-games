@@ -13,10 +13,11 @@ export default function QuickSaleSnacks({ snacks, onAddSnack }: QuickSaleSnacksP
   return (
     <div className={styles.panel}>
       <div className={styles.panelHeaderRow}>
-        <h2 className={styles.panelHeader} style={{ borderBottom: 'none', paddingBottom: 0 }}>Quick Sale (Snacks & Drinks)</h2>
-        <span className={styles.panelBadge}>POS</span>
+        <h2 className={styles.panelHeader} style={{ borderBottom: 'none', paddingBottom: 0 }}>Snacks &amp; drinks</h2>
+        <span className={styles.panelBadge}>{snacks.length} items</span>
       </div>
 
+      {!snacks.length && <p>No café items available.</p>}
       <div className={styles.snackGrid}>
         {snacks.map(snack => (
           <button

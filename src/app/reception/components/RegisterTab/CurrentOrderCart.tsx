@@ -52,10 +52,10 @@ export default function CurrentOrderCart({
   return (
     <div className={styles.panel}>
       <div className={styles.panelHeaderRow}>
-        <h2 className={styles.panelHeader} style={{ borderBottom: 'none', paddingBottom: 0 }}>Current Order</h2>
+        <h2 className={styles.panelHeader} style={{ borderBottom: 'none', paddingBottom: 0 }}>Current order</h2>
         {cart.length > 0 && (
           <button type="button" onClick={onClearCart} className={styles.textBtnDanger}>
-            Clear Cart
+            Clear cart
           </button>
         )}
       </div>
@@ -63,8 +63,9 @@ export default function CurrentOrderCart({
       <div className={styles.cartItems}>
         {cart.length === 0 ? (
           <div className={styles.cartEmptyState}>
-            <span>🛒</span>
-            <p>Order is empty. Add a gaming session or snacks to begin.</p>
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6M9 12h4"/></svg>
+            <b>No items yet</b>
+            <p>Add a session or café item to start an order.</p>
           </div>
         ) : (
           cart.map(item => {
@@ -299,7 +300,7 @@ export default function CurrentOrderCart({
         )}
 
         <div className={styles.cartTotalRow}>
-          <span>{hasPostpaid && grossTotal === 0 ? 'Billing Terms:' : 'Due Now:'}</span>
+          <span>{hasPostpaid && grossTotal === 0 ? 'Billing Terms:' : 'Due now'}</span>
           <span className={styles.cartTotalAmount} style={hasPostpaid && grossTotal === 0 ? { fontSize: '1.05rem', color: 'var(--primary-accent)' } : {}}>
             {hasPostpaid && grossTotal === 0
               ? 'Pay on Checkout'
@@ -373,7 +374,7 @@ export default function CurrentOrderCart({
           disabled={cart.length === 0}
           style={hasPostpaid ? { background: 'var(--primary-accent)', color: '#000', fontWeight: 900 } : {}}
         >
-          {hasPostpaid && grossTotal === 0 ? '▶ Generate Slip & Start Session' : 'Proceed to Checkout'}
+          {hasPostpaid && grossTotal === 0 ? 'Start session & print slip' : 'Review & checkout'}
         </button>
       </div>
     </div>

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { Toaster, toast } from 'react-hot-toast';
-import GamingIcon from '@/components/ui/GamingIcon';
+import Image from 'next/image';
 import styles from './page.module.css';
 import SyncStatusBadge from '@/components/SyncStatusBadge';
 import { soundManager } from './utils/sound';
@@ -70,6 +70,8 @@ import PodControlPanel from './components/PodControlTab/PodControlPanel';
 
 export default function ReceptionPortal() {
   const { data: session, status: authStatus } = useSession();
+  const [orderMode, setOrderMode] = useState<'session' | 'cafe'>('session');
+  const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<'register' | 'data' | 'tv' | 'pods'>('register');
   const [isMuted, setIsMuted] = useState<boolean>(() => typeof window !== 'undefined' ? soundManager.getMuted() : false);
 
@@ -223,6 +225,7 @@ export default function ReceptionPortal() {
               const found = results[0];
               soundManager.playSuccessTone();
               toast.success(`Pass Scanned: ${found.fullName || found.username} (${found.rank || 'Member'})!`);
+              setOrderMode('session');
               setPrefilledCustomer({
                 id: found.id,
                 name: found.fullName || found.username || '',
@@ -893,6 +896,12 @@ export default function ReceptionPortal() {
     );
   }
 
+  const sections = [
+    ['register','New order','M12 5v14M5 12h14'],
+    ['data','Lounge','M3 4h18v13H3z M8 21h8 M12 17v4 M6 11h3l2-4 3 7 2-3h2'],
+    ['tv','TV controls','M3 6h18v14H3z M8 2l4 4 4-4 M7 16h3'],
+    ['pods','Pod test','M7 3h10v18H7z M11 17h2'],
+  ] as const;
   const actionItemCount = upcomingBookings.length + dbWaitlist.length;
 
   return (
@@ -902,69 +911,27 @@ export default function ReceptionPortal() {
       {/* Sidebar */}
       <aside className={styles.sidebar}>
         <div className={styles.logoArea}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <GamingIcon name="logo" size={28} />
-            <span style={{ fontSize: '1rem', fontWeight: 900, letterSpacing: '0.06em', color: '#fff' }}>
-              UDHYANA <span style={{ color: 'var(--accent, #d6ff01)' }}>GAMES</span>
-            </span>
-          </div>
-          <span className={styles.receptionTag}>RECEPTION</span>
+          <Image src="/images/full_logo.png" alt="Udhyana Games" width={128} height={52} unoptimized />
+          <span className={styles.receptionTag}>Reception</span>
         </div>
-
-        <nav className={styles.nav}>
-          <div
-            className={`${styles.navItem} ${activeTab === 'register' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('register')}
-          >
-            <span>Register & POS</span>
-            {cart.length > 0 && <span className={styles.navBadge}>{cart.length} in Cart</span>}
-          </div>
-
-          <div
-            className={`${styles.navItem} ${activeTab === 'data' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('data')}
-          >
-            <span>Lounge Monitor</span>
-            {actionItemCount > 0 && <span className={styles.navBadge}>{actionItemCount}</span>}
-          </div>
-
-          <div
-            className={`${styles.navItem} ${activeTab === 'tv' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('tv')}
-          >
-            <span>📺 Smart TV Controls</span>
-          </div>
-
-          <div
-            className={`${styles.navItem} ${activeTab === 'pods' ? styles.navItemActive : ''}`}
-            onClick={() => setActiveTab('pods')}
-          >
-            <span>🎮 Station Pods Test</span>
-            <span
-              style={{
-                marginLeft: 'auto',
-                fontSize: '0.62rem',
-                fontWeight: 900,
-                background: 'rgba(0, 240, 255, 0.2)',
-                color: '#00f0ff',
-                border: '1px solid rgba(0, 240, 255, 0.4)',
-                padding: '2px 6px',
-                borderRadius: '4px'
-              }}
-            >
-              PREVIEW
-            </span>
-          </div>
+        <nav className={styles.nav} aria-label="Desk sections">
+          {sections.map(([key,label,path])=>{
+            const count = key==='register' ? cart.length : key==='data' ? actionItemCount : 0;
+            return <button type="button" key={key} aria-current={activeTab===key?'page':undefined}
+              className={styles.navItem} onClick={()=>{setActiveTab(key);window.scrollTo(0,0);}}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path}/></svg>
+              {label}{count>0 && <span className={styles.navBadge}>{count}</span>}
+            </button>;
+          })}
         </nav>
-
         <div className={styles.sidebarFooter}>
           <div className={styles.staffInfo}>
             <span className={styles.staffRole}>{session?.user?.role || 'STAFF'}</span>
-            <span className={styles.staffName}>{session?.user?.name || session?.user?.email}</span>
+            <span className={styles.staffName}>{session?.user?.name || session?.user?.username || 'Staff'}</span>
             <span className={styles.staffEmail}>{session?.user?.email}</span>
           </div>
           <button type="button" onClick={() => signOut()} className={styles.logoutBtn}>
-            Sign Out Staff
+            Sign out
           </button>
         </div>
       </aside>
@@ -973,49 +940,21 @@ export default function ReceptionPortal() {
       <main className={styles.main}>
         <header className={styles.header}>
           <div className={styles.headerLeft}>
-            <h1 className={styles.pageTitle}>
-              {activeTab === 'register' && 'Walk-In Registration & POS'}
-              {activeTab === 'data' && 'Lounge Monitor & Data Dashboard'}
-              {activeTab === 'tv' && 'Smart TV Network Controls & Blackout'}
-              {activeTab === 'pods' && 'Station Pods — Live Interactive Simulator & Fleet Testing'}
-            </h1>
+            <h1 className={styles.pageTitle}>{sections.find(([id])=>id===activeTab)?.[1]}</h1>
           </div>
-
           <div className={styles.headerRight}>
-            <button
-              type="button"
-              className={styles.iconBtn}
-              onClick={() => setIsPodTestModalOpen(true)}
-              style={{
-                background: 'rgba(0, 240, 255, 0.12)',
-                borderColor: '#00f0ff',
-                color: '#00f0ff',
-                fontWeight: 800,
-                boxShadow: '0 0 10px rgba(0, 240, 255, 0.2)'
-              }}
-              title="Test Live Actions on Station Pods"
-            >
-              🧪 Test Pod Actions
+            {activeTab==='pods' && <button type="button" className={styles.iconBtn} onClick={()=>setIsPodTestModalOpen(true)}>Test actions</button>}
+            <button type="button" className={styles.iconBtn} onClick={handleToggleMute} aria-pressed={!isMuted} aria-label="Audio alerts">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 16V10a7 7 0 0 1 14 0v6l2 2H3l2-2M10 21h4"/>{isMuted && <path d="M2 2l20 20"/>}</svg>
+              {isMuted?'Muted':'Sound on'}
             </button>
-
-            <button
-              type="button"
-              className={styles.iconBtn}
-              onClick={handleToggleMute}
-              title={isMuted ? 'Unmute Audio Chime' : 'Mute Audio Chime'}
-            >
-              {isMuted ? '🔇 Muted' : '🔔 Audio On'}
+            <button type="button" className={styles.iconBtn} disabled={refreshing} onClick={async()=>{
+              setRefreshing(true);
+              try { await fetchLiveDashboardData(); } finally { setRefreshing(false); }
+            }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
+              {refreshing?'Refreshing…':'Refresh'}
             </button>
-
-            <button
-              type="button"
-              className={styles.iconBtn}
-              onClick={fetchLiveDashboardData}
-              title="Refresh Live Data"
-            >
-              🔄 Refresh
-            </button>
-
             <SyncStatusBadge />
           </div>
         </header>
@@ -1024,6 +963,12 @@ export default function ReceptionPortal() {
           {activeTab === 'register' && (
             <div className={styles.dashboard}>
               <div className={styles.leftCol}>
+                <div className={styles.orderModes} role="group" aria-label="Add to order">
+                  <button type="button" aria-pressed={orderMode==='session'} onClick={()=>setOrderMode('session')}>Gaming session</button>
+                  <button type="button" aria-pressed={orderMode==='cafe'} onClick={()=>setOrderMode('cafe')}>Café sale</button>
+                  <a href="#desk-order">Cart ({cart.length})</a>
+                </div>
+                <div hidden={orderMode!=='session'}>
                 <WalkInForm
                   consoles={consoles}
                   durations={durations}
@@ -1034,13 +979,16 @@ export default function ReceptionPortal() {
                   prefilledCustomer={prefilledCustomer}
                   onClearPrefill={() => setPrefilledCustomer(null)}
                 />
+                </div>
+                <div hidden={orderMode!=='cafe'}>
                 <QuickSaleSnacks
                   snacks={snacks}
                   onAddSnack={handleAddSnackToCart}
                 />
+                </div>
               </div>
 
-              <div className={styles.rightCol}>
+              <div className={styles.rightCol} id="desk-order">
                 <CurrentOrderCart
                   cart={cart}
                   paymentMethod={paymentMethod}

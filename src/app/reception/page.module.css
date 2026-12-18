@@ -1,245 +1,52 @@
-.container {
-  min-height: 100vh;
-  background-color: #060608;
-  display: flex;
-  color: #fff;
-  font-family: inherit;
+.container,.loginContainer {
+  --line:#2c3541;
+  --surface:#141a21;
+  --muted:#adbac9;
+  --lime:#d6ff01;
+  color-scheme:dark;
+  background:#0c1016;
+  color:#f7f9fc;
+  min-height:100dvh;
 }
-
-/* =========================================
-   Sidebar & Navigation
-   ========================================= */
-.sidebar {
-  width: 280px;
-  min-width: 280px;
-  background-color: #0B0C10;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-  display: flex;
-  flex-direction: column;
-}
-
-.logoArea {
-  padding: 1.5rem 1.75rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.6rem;
-}
-
-.receptionTag {
-  font-size: 0.62rem;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  background: rgba(214, 255, 1, 0.12);
-  color: var(--accent, #d6ff01);
-  padding: 0.2rem 0.55rem;
-  border-radius: 3px;
-  border: 1px solid rgba(214, 255, 1, 0.35);
-}
-
-.nav {
-  display: flex;
-  flex-direction: column;
-  padding: 1rem 0;
-  gap: 0.25rem;
-}
-
-.navItem {
-  padding: 0.9rem 1.75rem;
-  color: rgba(255, 255, 255, 0.65);
-  font-weight: 800;
-  text-transform: uppercase;
-  font-size: 0.82rem;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-  border-left: 3px solid transparent;
-  transition: all 0.2s ease;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.navItem:hover {
-  background-color: rgba(255, 255, 255, 0.03);
-  color: #fff;
-}
-
-.navItemActive {
-  background-color: rgba(193, 255, 28, 0.06);
-  color: var(--primary-accent, #c1ff1c);
-  border-left-color: var(--primary-accent, #c1ff1c);
-}
-
-.navBadge {
-  background: rgba(255, 77, 77, 0.2);
-  color: #ff6b6b;
-  border: 1px solid rgba(255, 77, 77, 0.4);
-  font-size: 0.7rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: 10px;
-  font-weight: 900;
-}
-
-.sidebarFooter {
-  margin-top: auto;
-  padding: 1.25rem 1.5rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  background: rgba(0, 0, 0, 0.25);
-}
-
-.staffInfo {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.staffRole {
-  font-size: 0.65rem;
-  font-weight: 900;
-  color: var(--primary-accent, #c1ff1c);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  background: rgba(193, 255, 28, 0.1);
-  padding: 0.15rem 0.45rem;
-  border-radius: 3px;
-  align-self: flex-start;
-}
-
-.staffName {
-  color: #fff;
-  font-weight: 700;
-  font-size: 0.9rem;
-}
-
-.staffEmail {
-  color: rgba(255, 255, 255, 0.4);
-  font-size: 0.75rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.logoutBtn {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.7);
-  padding: 0.55rem;
-  border-radius: 4px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  text-align: center;
-}
-
-.logoutBtn:hover {
-  background: rgba(255, 77, 77, 0.15);
-  border-color: rgba(255, 77, 77, 0.4);
-  color: #ff6b6b;
-}
-
-/* =========================================
-   Main Content Layout
-   ========================================= */
-.main {
-  flex-grow: 1;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.header {
-  height: 72px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 2.5rem;
-  background-color: #060608;
-}
-
-.headerLeft {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.headerRight {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.pageTitle {
-  color: #fff;
-  font-weight: 900;
-  font-size: 1.25rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin: 0;
-}
-
-.iconBtn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #fff;
-  padding: 0.45rem 0.75rem;
-  border-radius: 4px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  transition: all 0.2s ease;
-}
-
-.iconBtn:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.content {
-  padding: 2rem 2.5rem;
-  flex-grow: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-}
-
-/* =========================================
-   Dashboard & POS Layout Grid
-   ========================================= */
-.dashboard {
-  display: grid;
-  grid-template-columns: 1.6fr 1fr;
-  gap: 2rem;
-  align-items: start;
-}
-
-.leftCol {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-}
-
-.rightCol {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-}
-
-@media (max-width: 1200px) {
-  .dashboard {
-    grid-template-columns: 1fr;
-  }
-}
-
+.container {display:grid;grid-template-columns:228px minmax(0,1fr);align-items:start}
+.container button,.loginContainer button {font-family:inherit;cursor:pointer}
+.container button:disabled,.loginContainer button:disabled {cursor:not-allowed}
+.container :focus-visible,.loginContainer :focus-visible {outline:2px solid var(--lime);outline-offset:3px}
+.sidebar {position:sticky;top:0;height:100dvh;overflow:auto;display:flex;flex-direction:column;background:#10151c;border-right:1px solid var(--line)}
+.logoArea {display:flex;flex-direction:column;align-items:flex-start;gap:14px;padding:28px 22px}
+.logoArea img {object-fit:contain}
+.receptionTag,.staffRole {font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--lime)}
+.nav {display:flex;flex-direction:column;gap:6px;padding:0 12px}
+.navItem,.iconBtn,.logoutBtn,.orderModes button,.orderModes a {display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:1px solid var(--line);border-radius:10px;color:#dce4ed;background:#192029;padding:9px 14px;font-size:14px;font-weight:600}
+.navItem {background:transparent;border:0;justify-content:flex-start;gap:12px;font-size:15px;color:var(--muted);min-height:48px}
+.navItem:hover,.iconBtn:hover,.orderModes button:hover,.logoutBtn:hover {background:#26303b;color:white}
+.navItem[aria-current] {color:#101500;background:var(--lime)}
+.navBadge {margin-left:auto;min-width:22px;font-size:13px;border-radius:8px;background:#ffffff1c;padding:1px 6px}
+.navItem[aria-current] .navBadge {background:#1118;color:white}
+.sidebarFooter {margin-top:auto;border-top:1px solid var(--line);padding:20px;display:grid;gap:16px}
+.staffInfo {display:grid;gap:4px;overflow-wrap:anywhere;min-width:0}
+.staffName {font-weight:700}
+.staffEmail {font-size:13px;color:var(--muted)}
+.main,.leftCol,.rightCol {min-width:0}
+.header,.content {width:100%;max-width:1580px;margin:auto;padding:24px clamp(18px,2.6vw,42px)}
+.header,.headerRight {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.header {justify-content:space-between;border-bottom:1px solid var(--line)}
+.pageTitle {font-size:clamp(25px,2vw,32px);font-weight:750;letter-spacing:-.035em;line-height:1.2}
+.iconBtn {min-height:40px}
+.headerLeft {min-width:0}
+.headerRight>div {display:flex;align-items:center;gap:8px;color:#d0dae4;font-size:14px}
+.headerRight>div button {display:grid;place-items:center;width:38px;height:38px;color:inherit;background:#192029;border:1px solid var(--line);border-radius:10px}
+.headerRight>div svg {width:17px;height:17px}
+.headerRight :global(.text-emerald-400) {color:#70ebbd}
+.headerRight :global(.text-rose-400) {color:#ff96a3}
+.headerRight :global(.text-amber-300) {color:#ffd17b}
+.iconBtn[aria-pressed=true] svg {color:var(--lime)}
+.dashboard {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:22px;align-items:start}
+.rightCol {position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto;scroll-margin-top:12px}
+.orderModes {display:flex;gap:6px;border-radius:14px;padding:5px;background:#141a21;border:1px solid var(--line);margin-bottom:16px}
+.orderModes button {flex:1;border:0;background:transparent}
+.orderModes button[aria-pressed=true] {color:var(--lime);background:#2a351e;box-shadow:inset 0 0 0 1px #536626}
+.orderModes a {display:none}
 /* =========================================
    Panels & Cards
    ========================================= */
@@ -1389,52 +1196,22 @@
 /* =========================================
    Authentication Screen
    ========================================= */
-.loginContainer {
-  min-height: 100vh;
-  width: 100%;
-  background: radial-gradient(circle at 50% 20%, rgba(193, 255, 28, 0.08) 0%, #060608 75%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem;
-}
-
-.loginCard {
-  width: 100%;
-  max-width: 460px;
-  background: #0B0C10;
-  border: 1px solid rgba(193, 255, 28, 0.25);
-  border-radius: 12px;
-  padding: 2.5rem;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(193, 255, 28, 0.05);
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.loginHeader {
-  text-align: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  padding-bottom: 1.5rem;
-}
-
-.loginBrand {
-  color: var(--primary-accent, #c1ff1c);
-  font-size: 1.75rem;
-  font-weight: 900;
-  letter-spacing: 0.05em;
-  margin: 0;
-  text-transform: uppercase;
-}
-
-.loginSubtitle {
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 0.82rem;
-  margin-top: 0.5rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-
+.loginContainer {display:grid;place-items:center;padding:clamp(16px,5vw,72px);background:radial-gradient(ellipse at 20% 20%,#1a2731,transparent 65%),#090d12}
+.loginFrame {display:grid;grid-template-columns:1.08fr 1fr;max-width:1000px;width:100%;border:1px solid var(--line);border-radius:24px;overflow:hidden;background:var(--surface);box-shadow:0 24px 72px #0005}
+.lounge {position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:space-between;min-height:530px;background:#101721;padding:40px}
+.lounge img {object-fit:contain}
+.lounge img:first-child {object-fit:cover;z-index:-2}
+.lounge::after {content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(155deg,#03070bd9,transparent 58%),linear-gradient(0deg,#050910f5,transparent 75%)}
+.lounge h1 {font-size:clamp(48px,6vw,76px);letter-spacing:-.055em;line-height:.98;margin-top:14px}
+.lounge span {color:var(--lime)}
+.lounge div>span {font-size:12px;letter-spacing:.19em;font-weight:700}
+.loginCard {display:flex;flex-direction:column;justify-content:center;gap:24px;padding:clamp(24px,4vw,56px);min-width:0}
+.loginBrand {font-size:32px;letter-spacing:-.04em}
+.loginSubtitle {font-size:16px;color:var(--muted);margin-top:5px}
+.reveal {background:none;border:none;color:var(--lime);font-size:14px;font-weight:600;padding:6px 0 6px 12px}
+.loginCard .input {min-height:50px;font-size:16px}
+.loginCard .loginBtn {margin-top:6px;min-height:50px}
+.loginBtn:disabled {opacity:.65}
 .loginError {
   background: rgba(255, 77, 77, 0.1);
   border: 1px solid rgba(255, 77, 77, 0.4);
@@ -1461,6 +1238,77 @@
 
 .loginBtn:hover:not(:disabled) {
   box-shadow: 0 0 20px rgba(193, 255, 28, 0.4);
+}
+
+.panel {background:var(--surface);border-color:var(--line);padding:clamp(16px,1.7vw,26px);border-radius:16px;box-shadow:none;gap:18px;min-width:0}
+.panelHeaderRow,.label,.platformTabs,.btnGroup {flex-wrap:wrap}
+.panelHeader,.label,.panelBadge,.submitBtn,.waitlistBtn,.checkoutBtn,.loginBtn,.paymentBtn,.platformTab {text-transform:none;letter-spacing:0}
+.panelHeader {font-size:19px;font-weight:700}
+.panelBadge {color:var(--muted);font-size:13px;border-radius:7px}
+.field,.form,.gridOptions,.snackGrid {min-width:0}
+.label {font-size:14px;font-weight:600;color:#d9e2ee}
+.input,.select {background:#0d131a;min-width:0;width:100%;border-color:#34404c;border-radius:10px;font-size:15px;min-height:46px}
+.input::placeholder {color:#92a0af;opacity:1}
+.field>div {flex-wrap:wrap}
+.input:focus,.select:focus {outline:0;border-color:var(--lime);box-shadow:0 0 0 3px #d6ff0115}
+.optionBtn,.paymentBtn,.platformTab,.snackBtn,.submitBtn,.waitlistBtn,.checkoutBtn,.loginBtn {border-radius:10px;clip-path:none;min-width:0;overflow-wrap:anywhere}
+.optionMainText,.snackName {font-size:15px}
+.optionSubText,.snackPrice {font-size:14px;opacity:1}
+.paymentBtn,.platformTab,.textBtn,.textBtnDanger {min-height:38px}
+.cartEmptyState {color:var(--muted);font-size:15px;border:1px dashed #3c4957;border-radius:12px;background:#10161d;padding:36px 14px}
+.cartEmptyState svg {color:var(--lime);margin-bottom:6px}
+.cartEmptyState b {font-size:18px;color:white}
+.cartTotalAmount {font-variant-numeric:tabular-nums}
+.checkoutBtn:disabled {background:#242f39;color:#acbac9;opacity:1}
+.modalContent {max-height:92dvh;overflow:auto}
+@media(max-width:1100px){
+ .container {display:block}
+ .sidebar {position:static;height:auto;display:grid;grid-template-columns:auto 1fr;align-items:center;border:0;border-bottom:1px solid var(--line)}
+ .logoArea {flex-direction:row;align-items:center;padding:12px 20px}
+ .logoArea img {width:100px;height:40px}
+ .sidebarFooter {grid-column:2;grid-row:1;display:flex;align-items:center;justify-content:flex-end;padding:8px 18px;border:0;margin:0}
+ .staffEmail,.staffRole {display:none}
+ .nav {grid-column:1/-1;flex-direction:row;padding:4px 14px 14px}
+ .navItem {flex:1;justify-content:center;gap:6px}
+ .navBadge {margin:0}
+}
+@media(max-width:850px){
+ .dashboard {grid-template-columns:minmax(0,1fr)}
+ .rightCol {position:static;max-height:none;overflow:visible}
+ .orderModes a {display:flex}
+ .headerRight {gap:6px}
+ .header,.content {padding:16px}
+}
+@media(max-width:740px){
+ .loginFrame {display:block;max-width:460px;border-radius:18px}
+ .lounge {min-height:154px;padding:20px}
+ .lounge div>span {display:none}
+ .lounge h1 {font-size:34px}
+ .lounge br {display:none}
+ .lounge img:last-of-type {width:104px;height:42px}
+ .loginCard {gap:16px}
+ .loginBrand {font-size:26px}
+ .loginSubtitle {font-size:14px}
+}
+@media(max-width:600px){
+ .sidebarFooter {padding:8px 12px}
+ .staffInfo {display:none}
+ .logoArea {padding:12px;gap:8px}
+ .nav {gap:4px;padding:0 8px 10px}
+ .navItem {position:relative;flex-direction:column;white-space:nowrap;font-size:12px;padding:8px 2px;min-height:62px}
+ .navBadge {position:absolute;top:1px;right:2px;font-size:11px}
+ .header,.content {padding:14px 12px}
+ .headerRight {width:100%;justify-content:space-between}
+ .iconBtn,.orderModes button,.orderModes a {font-size:13px;padding:8px}
+ .gridOptions {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .btnGroup {flex-direction:column;gap:8px}
+ .input,.select {font-size:16px}
+ .modalContent {padding:18px}
+ .kpiGrid {gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .sessionGrid {grid-template-columns:minmax(0,1fr)}
+ .panel {overflow-wrap:anywhere;padding:14px}
+ .content {overflow-x:auto}
+ .field>div {gap:6px}
 }
 
 .loadingSpinner {

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import GamingIcon from '@/components/ui/GamingIcon';
+import Image from 'next/image';
 import styles from '../page.module.css';
 import { signIn, signOut } from 'next-auth/react';
 import toast from 'react-hot-toast';
@@ -29,7 +29,7 @@ export default function ReceptionAuth({ sessionUser, onLoginSuccess }: Reception
         password: loginPassword,
       });
 
-      if (result?.ok) {
+      if (result?.ok && !result.error) {
         toast.success('Logged in to Reception Desk!');
         onLoginSuccess();
       } else {
@@ -45,17 +45,17 @@ export default function ReceptionAuth({ sessionUser, onLoginSuccess }: Reception
 
   return (
     <div className={styles.loginContainer}>
-      <div className={styles.loginCard}>
-        <div className={styles.loginHeader}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.65rem', marginBottom: '1.25rem' }}>
-            <GamingIcon name="logo" size={38} />
-            <span style={{ fontSize: '1.25rem', fontWeight: 900, letterSpacing: '0.08em', color: '#fff' }}>
-              UDHYANA <span style={{ color: 'var(--accent, #d6ff01)' }}>GAMES</span>
-            </span>
-          </div>
-          <h1 className={styles.loginBrand}>UDHYANA RECEPTION</h1>
-          <p className={styles.loginSubtitle}>Staff & Admin Portal Authentication</p>
+      <div className={styles.loginFrame}>
+        <div className={styles.lounge}>
+          <Image src="/images/lounge_interior.png" alt="" fill priority sizes="(max-width: 740px) 100vw, 530px" />
+          <Image src="/images/full_logo.png" alt="Udhyana Games" width={148} height={60} unoptimized />
+          <div><span>STAFF PORTAL</span><h1>Reception <br/>desk<span>.</span></h1></div>
         </div>
+        <div className={styles.loginCard}>
+          <div className={styles.loginHeader}>
+            <h2 className={styles.loginBrand}>Staff sign in</h2>
+            <p className={styles.loginSubtitle}>Use your staff or admin account to open the desk.</p>
+          </div>
 
         {sessionUser && (
           <div className={styles.loginError} style={{ borderColor: 'rgba(255, 180, 0, 0.4)', background: 'rgba(255, 180, 0, 0.1)', color: '#ffb400' }}>
@@ -64,28 +64,28 @@ export default function ReceptionAuth({ sessionUser, onLoginSuccess }: Reception
           </div>
         )}
 
-        {loginError && <div className={styles.loginError}>{loginError}</div>}
+        {loginError && <div role="alert" className={styles.loginError}>{loginError}</div>}
 
         <form onSubmit={handleStaffLogin} className={styles.form}>
           <div className={styles.field}>
-            <label className={styles.label}>Staff Email / Gamer Tag</label>
+            <label htmlFor="desk-user" className={styles.label}>Email or username</label>
             <input
               type="text"
               value={loginEmail}
               onChange={(e) => setLoginEmail(e.target.value)}
               className={styles.input}
-              placeholder="e.g. staff@udhyanagames.com"
+              id="desk-user" autoComplete="username" autoCapitalize="none" placeholder="Enter email or username"
               required
             />
           </div>
 
           <div className={styles.field}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label className={styles.label}>Password</label>
+              <label htmlFor="desk-pass" className={styles.label}>Password</label>
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: '0.75rem', cursor: 'pointer' }}
+                className={styles.reveal} aria-pressed={showPassword}
               >
                 {showPassword ? 'Hide' : 'Show'}
               </button>
@@ -95,13 +95,13 @@ export default function ReceptionAuth({ sessionUser, onLoginSuccess }: Reception
               value={loginPassword}
               onChange={(e) => setLoginPassword(e.target.value)}
               className={styles.input}
-              placeholder="Enter password"
+              id="desk-pass" autoComplete="current-password" placeholder="Enter password"
               required
             />
           </div>
 
           <button type="submit" disabled={isLoggingIn} className={styles.loginBtn}>
-            {isLoggingIn ? 'Authenticating...' : 'Access Reception Desk'}
+            {isLoggingIn ? 'Signing in…' : 'Sign in'}
           </button>
 
           {sessionUser && (
@@ -115,6 +115,7 @@ export default function ReceptionAuth({ sessionUser, onLoginSuccess }: Reception
             </button>
           )}
         </form>
+        </div>
       </div>
     </div>
   );

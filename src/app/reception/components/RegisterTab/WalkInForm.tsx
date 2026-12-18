@@ -83,18 +83,18 @@ export default function WalkInForm({
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Sync prefill from external scan (e.g. handheld USB barcode scanner)
+  // Apply each scan once without resetting the station or duration.
+  const [lastScan, setLastScan] = useState<PrefilledCustomer | null>(null);
+  if (prefilledCustomer && prefilledCustomer !== lastScan) {
+    setLastScan(prefilledCustomer);
+    setName(prefilledCustomer.name);
+    setSelectedUserId(prefilledCustomer.id);
+    setSelectedUserPoints(prefilledCustomer.loyaltyPoints ?? 0);
+    setSelectedUserRank(prefilledCustomer.rank ?? 'ROOKIE');
+    setPhone(prefilledCustomer.phone || '');
+  }
   useEffect(() => {
-    if (prefilledCustomer) {
-      setName(prefilledCustomer.name);
-      setSelectedUserId(prefilledCustomer.id);
-      setSelectedUserPoints(prefilledCustomer.loyaltyPoints ?? 0);
-      setSelectedUserRank(prefilledCustomer.rank ?? 'ROOKIE');
-      if (prefilledCustomer.phone) {
-        setPhone(prefilledCustomer.phone);
-      }
-      if (onClearPrefill) onClearPrefill();
-    }
+    if (prefilledCustomer) onClearPrefill?.();
   }, [prefilledCustomer, onClearPrefill]);
 
   // Click outside to dismiss search results
@@ -323,8 +323,8 @@ export default function WalkInForm({
   return (
     <div className={styles.panel}>
       <div className={styles.panelHeaderRow}>
-        <h2 className={styles.panelHeader} style={{ borderBottom: 'none', paddingBottom: 0 }}>Walk-In Registration</h2>
-        <span className={styles.panelBadge}>New Session</span>
+        <h2 className={styles.panelHeader} style={{ borderBottom: 'none', paddingBottom: 0 }}>Player &amp; station</h2>
+        <span className={styles.panelBadge}>{consoles.length} stations</span>
       </div>
 
       <form className={styles.form} onSubmit={handleSubmit}>
@@ -332,7 +332,7 @@ export default function WalkInForm({
         <div className={styles.field} ref={searchContainerRef} style={{ position: 'relative' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <label className={styles.label}>
-              Gamer Tag / Customer Name
+              Player name or tag
               {selectedUserId ? (
                 <span className={styles.verifiedMemberBadge} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   [Verified Member]
@@ -351,7 +351,7 @@ export default function WalkInForm({
               style={{ padding: '0.2rem 0.6rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer' }}
               title="Scan Member Pass QR / Barcode"
             >
-              <span>📷</span> Scan Pass / QR
+              Scan pass
             </button>
           </div>
           <input
@@ -359,7 +359,7 @@ export default function WalkInForm({
             value={name}
             onChange={handleNameChange}
             className={styles.input}
-            placeholder="Search verified member, scan pass QR, or enter guest name"
+            placeholder="Find a member or enter a walk-in name"
             required
             autoComplete="off"
           />
@@ -386,7 +386,7 @@ export default function WalkInForm({
 
         {/* Contact Number */}
         <div className={styles.field}>
-          <label className={styles.label}>Contact No (Optional)</label>
+          <label className={styles.label}>Phone (optional)</label>
           <input
             type="text"
             value={phone}
@@ -456,7 +456,7 @@ export default function WalkInForm({
         {/* Game Title Filter */}
         <div className={styles.field}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <label className={styles.label}>Filter Installed Game</label>
+            <label className={styles.label}>Find a game</label>
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
               {gameSearchQuery && (
                 <button
@@ -474,7 +474,7 @@ export default function WalkInForm({
                 style={{ padding: '0.2rem 0.6rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer' }}
                 title="Browse all available games and assign stations"
               >
-                🎮 Available Games Directory
+                Browse games
               </button>
             </div>
           </div>
@@ -483,14 +483,14 @@ export default function WalkInForm({
             value={gameSearchQuery}
             onChange={e => setGameSearchQuery(e.target.value)}
             className={styles.input}
-            placeholder="Search games (e.g. FIFA, Tekken 8, Valorant, COD)..."
+            placeholder="Search by game title"
           />
         </div>
 
         {/* Station Platform Filter & Grid */}
         <div className={styles.field}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-            <label className={styles.label}>Select Station</label>
+            <label className={styles.label}>Station</label>
             <div className={styles.platformTabs}>
               <button
                 type="button"
@@ -555,7 +555,7 @@ export default function WalkInForm({
 
                   {availability.available ? (
                     <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#10b981', marginTop: '0.2rem', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                      🟢 Ready Now
+                      Available
                     </span>
                   ) : (
                     <span className={availability.isOccupied ? styles.stationBadgeOccupied : styles.stationBadgeReserved}>
@@ -659,7 +659,7 @@ export default function WalkInForm({
         {/* Extra Controllers */}
         <div className={styles.field}>
           <label className={styles.label}>
-            Additional Controllers {isPostpaid ? `(+PKR ${extraControllerRate} added to checkout bill)` : `(+PKR ${extraControllerRate} flat fee)`}
+            Extra controllers {isPostpaid ? `(+PKR ${extraControllerRate} added to checkout bill)` : `(+PKR ${extraControllerRate} flat fee)`}
           </label>
           <div className={styles.gridOptions} style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
             {[0, 1, 3].map(num => (
@@ -688,8 +688,8 @@ export default function WalkInForm({
             {!selectedConsoleAvailability.available
               ? 'Station Unavailable'
               : isPostpaid
-                ? '🛒 Add Open Session to Order'
-                : 'Add to Order'}
+                ? 'Add open session'
+                : 'Add to order'}
           </button>
           <button
             type="button"
@@ -699,7 +699,7 @@ export default function WalkInForm({
           >
             {!selectedConsoleAvailability.available && selectedConsoleId
               ? `Queue on Waitlist (PKR ${selectedDuration.price + additionalControllers * extraControllerRate})`
-              : 'Add to Waitlist'}
+              : 'Add to waitlist'}
           </button>
         </div>
 
