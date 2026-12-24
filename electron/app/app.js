@@ -101,9 +101,11 @@ async function hashPin(pin) {
 // App State
 let state = {
   activeTab: 'register',
+  lastDeskTab: 'register',
   activeAdminTab: 'revenue',
   consoles: [...DEFAULT_CONSOLES],
   snacks: [...DEFAULT_SNACKS],
+  catalogReady: { consoles: false, snacks: false },
   activeSessions: {}, // { consoleId: { playerName, phone, startTime, endTime, totalSeconds, controllers, totalPaid, isPaused, pausedRemainingMs } }
   waitlist: [],
   cart: [],
@@ -127,7 +129,6 @@ let state = {
   shiftStartTime: Date.now(),
 };
 let isStateLoaded = false;
-let requestedTabDuringStateLoad = null;
 
 // Sound Alert for Expired Station
 function playExpireChime() {
@@ -149,6 +150,22 @@ function playExpireChime() {
   }
 }
 
+function normalizeConsole(consoleInfo) {
+  return { ...consoleInfo, name: consoleInfo.name || consoleInfo.hardwareTitle || consoleInfo.id,
+    rate: consoleInfo.rate ?? consoleInfo.hourlyRate, games: Array.isArray(consoleInfo.games) ? consoleInfo.games : [] };
+}
+
+function restoreCatalog(key, saved, snapshot, defaults) {
+  if (Array.isArray(saved) && (saved.length > 0 || state.catalogReady[key])) return saved;
+  const cached = snapshot?.[key];
+  if (Array.isArray(cached) && (cached.length > 0 || snapshot?.success === true)) {
+    state.catalogReady[key] = true;
+    return key === 'consoles' ? cached.map(normalizeConsole) : cached;
+  }
+  state.catalogReady[key] = false;
+  return [...defaults];
+}
+
 // Reception state is persisted by Electron in reception-data.json.
 async function loadState() {
   // Clear legacy v4 key if present
@@ -166,8 +183,13 @@ async function loadState() {
         savedState.adminPin = localStorage.getItem('udhyana_admin_pin') || '';
       }
     }
-    if (!savedState && window.terminalAPI?.loadLocalState) {
-      const snapshot = await window.terminalAPI.loadLocalState();
+    let snapshot;
+    try {
+      snapshot = await window.terminalAPI?.loadLocalState?.();
+    } catch (error) {
+      console.warn('Could not read the cached reception catalog:', error);
+    }
+    if (!savedState) {
       if (snapshot) {
         const asTimestamp = (value) => {
           if (typeof value === 'number') return value;
@@ -187,26 +209,21 @@ async function loadState() {
             userId: session.userId,
             startTime: asTimestamp(session.startTime),
             endTime: asTimestamp(session.endTime),
+            billingType: session.billingType,
+            controllers: session.extraControllers || 0,
             isPaused: session.isPaused || session.status === 'PAUSED',
             pausedRemainingMs: session.pausedRemainingMs || (session.pausedRemainingSeconds || 0) * 1000,
           };
         });
         savedState = {
-          consoles: Array.isArray(snapshot.consoles) ? snapshot.consoles.map((consoleInfo) => ({
-            ...consoleInfo,
-            name: consoleInfo.name || consoleInfo.hardwareTitle || consoleInfo.id,
-            rate: consoleInfo.rate ?? consoleInfo.hourlyRate,
-            games: consoleInfo.games || [],
-          })) : undefined,
-          snacks: Array.isArray(snapshot.snacks) ? snapshot.snacks : undefined,
           members: Array.isArray(snapshot.members) ? snapshot.members.map((member) => ({
             ...member,
             name: member.name || member.fullName || member.username || '',
           })).filter((member) => member.name) : [],
           activeSessions,
           upcomingBookings: snapshot.upcomingBookings || snapshot.bookings || [],
-          baseRate: snapshot.baseRate || snapshot.pricing?.baseRate,
-          ctrlRate: snapshot.extraControllerRate || snapshot.pricing?.extraControllerRate,
+          baseRate: snapshot.baseRate ?? snapshot.pricing?.baseRate ?? state.baseRate,
+          ctrlRate: snapshot.extraControllerRate ?? snapshot.pricing?.extraControllerRate ?? state.ctrlRate,
         };
       }
     }
@@ -215,12 +232,12 @@ async function loadState() {
     }
     if (!Array.isArray(state.offlineQueue)) state.offlineQueue = [];
     if (!Array.isArray(state.members)) state.members = [];
-    if (!Array.isArray(state.consoles)) state.consoles = [...DEFAULT_CONSOLES];
-    if (!Array.isArray(state.snacks)) state.snacks = [...DEFAULT_SNACKS];
+    state.catalogReady = { consoles: false, snacks: false, ...state.catalogReady };
+    state.consoles = restoreCatalog('consoles', savedState?.consoles, snapshot, DEFAULT_CONSOLES);
+    state.snacks = restoreCatalog('snacks', savedState?.snacks, snapshot, DEFAULT_SNACKS);
     if (!state.activeSessions || typeof state.activeSessions !== 'object') state.activeSessions = {};
-    const validTabs = ['register', 'monitor', 'waitlist', 'history', 'tv-display', 'tv-control', 'pod-simulator', 'admin'];
-    if (!validTabs.includes(state.activeTab)) state.activeTab = 'register';
     if (!hasElectronState && window.terminalAPI?.saveAppState) {
+      isStateLoaded = true;
       if (await saveState()) {
         localStorage.removeItem('udhyana_terminal_v5');
         localStorage.removeItem('udhyana_admin_pin');
@@ -230,9 +247,6 @@ async function loadState() {
     console.error('Failed to load local reception data:', err);
   }
 
-  if (requestedTabDuringStateLoad) {
-    state.activeTab = requestedTabDuringStateLoad;
-  }
   isStateLoaded = true;
 
   // Keep saved stations authoritative. The cloud catalog can add or remove stations.
@@ -243,7 +257,9 @@ function saveState() {
   const savedState = {
     consoles: state.consoles,
     snacks: state.snacks,
+    catalogReady: state.catalogReady,
     activeTab: state.activeTab,
+    lastDeskTab: state.lastDeskTab,
     activeSessions: state.activeSessions,
     waitlist: state.waitlist,
     history: state.history,
@@ -281,6 +297,8 @@ updateClock();
 
 // 1. Render Station Picker
 function renderConsolesSelector() {
+  const free = state.consoles.filter(c => !state.activeSessions[c.id]).length;
+  document.getElementById('free-count').textContent = free + ' of ' + state.consoles.length + ' free';
   const container = document.getElementById('console-selector');
   if (!container) return;
   container.innerHTML = '';
@@ -326,7 +344,7 @@ function renderConsolesSelector() {
           statusText = `EXPIRED (${overtimeFormatted})`;
           statusClass = 'text-expired';
           const expiredAtStr = new Date(session.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          subInfo = `<span class="chip-expired-time">Ended at ${expiredAtStr} • ${session.playerName || 'Player'}</span>`;
+          subInfo = `<span class="chip-expired-time">Ended at ${expiredAtStr} • ${escapeHtml(session.playerName || 'Player')}</span>`;
         } else {
           const minsLeft = Math.ceil(remainingMs / 60000);
           statusText = session.playerName || 'Active';
@@ -340,7 +358,7 @@ function renderConsolesSelector() {
     if (query) {
       if (matchesGame) {
         const matchedName = consoleGames.find(g => g.toLowerCase().includes(query)) || query;
-        gameMatchTag = `<span class="chip-game-match-tag">🎮 Installed: ${matchedName}</span>`;
+        gameMatchTag = `<span class="chip-game-match-tag">🎮 Installed: ${escapeHtml(matchedName)}</span>`;
       } else {
         gameMatchTag = `<span class="chip-game-match-tag" style="color: #64748b;">❌ Not Installed</span>`;
       }
@@ -348,6 +366,11 @@ function renderConsolesSelector() {
 
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(isSelected));
+    btn.disabled = isOccupied && !isExpired;
+    const parts = c.name.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+    const title = (parts ? parts[1] : c.name).trim().replace(/^station\s*/i, 'Station ');
+    const platform = parts ? parts[2].trim() : '';
     let extraClass = '';
     if (query) {
       extraClass = matchesGame ? 'matching-game' : 'not-matching-game';
@@ -356,11 +379,11 @@ function renderConsolesSelector() {
     
     btn.innerHTML = `
       <div>
-        <span>${c.name}</span>
+        <span class="station-title">${escapeHtml(title)}</span><small class="platform">${escapeHtml(platform)}</small>
         ${gameMatchTag}
       </div>
       <div class="chip-status-wrap">
-        <span class="chip-status ${statusClass}">${statusText}</span>
+        <span class="chip-status ${statusClass}">${escapeHtml(statusText)}</span>
         ${subInfo}
       </div>
     `;
@@ -373,6 +396,7 @@ function renderConsolesSelector() {
         return;
       }
       state.selectedConsoleId = c.id;
+      document.getElementById('session-form-error').hidden = true;
       renderConsolesSelector();
     };
 
@@ -381,16 +405,31 @@ function renderConsolesSelector() {
 }
 
 // 2. Render Cafe Items
+function cafePicture(name) {
+  const art = [
+    [/water/i, 'water'], [/chips|lays|kurkure|crisps/i, 'chips'],
+    [/kitkat|kit kat|dairy milk|chocolate/i, 'bar'], [/sting|monster/i, 'bolt'],
+    [/energy|red bull/i, 'energy'], [/cola|sprite|pepsi|soda|coke/i, 'cola']
+  ].find(([pattern]) => pattern.test(name));
+  return '<img class="product-art" alt="" src="cafe/' + (art?.[1] || 'other') + '.svg">';
+}
+
+const cafeSearch = document.getElementById('cafe-search');
+cafeSearch.addEventListener('input', renderSnacks);
 function renderSnacks() {
   const container = document.getElementById('snacks-grid');
   if (!container) return;
   container.innerHTML = '';
 
-  state.snacks.forEach((snack) => {
+  const term = cafeSearch.value.trim().toLowerCase();
+  const matches = state.snacks.filter(s => s.name.toLowerCase().includes(term));
+  if (!matches.length) container.textContent = term ? 'No matching items' : 'No café items available';
+  matches.forEach((snack) => {
     const div = document.createElement('button');
     div.type = 'button';
     div.className = 'cafe-item-btn';
     div.innerHTML = `
+      ${cafePicture(snack.name)}
       <span class="cafe-name">${escapeHtml(snack.name)}</span>
       <span class="cafe-price">PKR ${escapeHtml(snack.price)}</span>
     `;
@@ -400,14 +439,21 @@ function renderSnacks() {
 }
 
 // 3. Render Cart
+let checkoutInProgress = false;
+let checkoutDraft = null;
+
 function renderCart() {
   const container = document.getElementById('cart-items');
   const totalEl = document.getElementById('cart-total');
   const checkoutBtn = document.getElementById('checkout-btn');
   if (!container || !totalEl || !checkoutBtn) return;
+  const summary = document.getElementById('order-summary');
+  summary.hidden = true;
+  document.getElementById('clear-cart-btn').hidden = !state.cart.length;
+  checkoutBtn.textContent = state.cart.some(item => item.type === 'session') ? 'Start & print receipt' : 'Checkout & print receipt';
 
   if (state.cart.length === 0) {
-    container.innerHTML = '<div class="empty-state">No items added yet.</div>';
+    container.innerHTML = '<div class="empty-state"><strong>Your cart is empty</strong>Add a session or select a café item.</div>';
     totalEl.textContent = 'PKR 0';
     checkoutBtn.disabled = true;
     return;
@@ -416,22 +462,41 @@ function renderCart() {
   container.innerHTML = '';
   let subtotal = 0;
 
-  state.cart.forEach((item, index) => {
-    subtotal += item.price;
-    const row = document.createElement('div');
-    row.className = 'cart-row-item';
-    row.innerHTML = `
-      <div>
-        <div class="cart-row-title">${escapeHtml(item.name)}</div>
-        ${item.sub ? `<div class="cart-row-sub">${escapeHtml(item.sub)}</div>` : ''}
-      </div>
-      <div style="display: flex; align-items: center;">
-        <span class="cart-row-price">PKR ${escapeHtml(item.price)}</span>
-        <button class="cart-remove-btn" onclick="removeFromCart(${index})">×</button>
-      </div>
-    `;
-    container.appendChild(row);
-  });
+  const entries = state.cart.map((item, index) => ({ item, index }));
+  let line = 0;
+  for (const [label, isSnack] of [['Gaming', false], ['Café', true]]) {
+    const group = entries.filter(({ item }) => (item.type === 'snack') === isSnack);
+    if (!group.length) continue;
+    const amount = group.reduce((sum, { item }) => sum + item.price, 0);
+    subtotal += amount;
+    const heading = document.createElement('h3');
+    heading.className = 'order-section';
+    heading.textContent = label;
+    const price = document.createElement('span');
+    price.textContent = 'PKR ' + amount;
+    heading.appendChild(price);
+    container.appendChild(heading);
+
+    // Keep the original cart index for removal even when display order changes.
+    for (const { item, index } of group) {
+      line++;
+      const row = document.createElement('div');
+      row.className = 'cart-row-item';
+      row.innerHTML = `
+        <span class="line-number">${line}</span>
+        ${item.type === "snack" ? cafePicture(item.name) : ""}
+        <div class="line-details">
+          <div class="cart-row-title">${escapeHtml(item.name)}</div>
+          ${item.sub ? `<div class="cart-row-sub">${escapeHtml(item.sub)}</div>` : ''}
+        </div>
+        <div style="display: flex; align-items: center;">
+          <span class="cart-row-price">PKR ${escapeHtml(item.price)}</span>
+          <button aria-label="Remove item ${line}" class="cart-remove-btn" onclick="removeFromCart(${index})">×</button>
+        </div>
+      `;
+      container.appendChild(row);
+    }
+  }
 
   let total = subtotal;
   if (state.discountPercent > 0) {
@@ -442,123 +507,113 @@ function renderCart() {
     totalEl.textContent = `PKR ${total}`;
   }
 
-  checkoutBtn.disabled = false;
+  summary.hidden = false;
+  summary.textContent = state.cart.length + (state.cart.length === 1 ? ' item' : ' items') +
+    (subtotal > total ? ' · PKR ' + (subtotal - total) + ' saved' : '');
+  checkoutBtn.disabled = checkoutInProgress;
 }
 
 // 4. Render Station Timers (Lounge Monitor)
+const monitorSearch = document.getElementById('monitor-search');
+const monitorFilters = document.getElementById('monitor-filters');
+const statuses = { all:'All', free:'Available', live:'Active', soon:'Ending soon', paused:'Paused', expired:'Expired' };
+let monitorFilter = 'all';
+for (const [key, label] of Object.entries(statuses)) {
+  const button = document.createElement('button');
+  button.dataset.status = key;
+  button.innerHTML = label + ' <b></b>';
+  button.onclick = () => {
+    monitorFilter = key;
+    renderStationsMonitor();
+    document.getElementById('view-monitor').scrollTop = 0;
+  };
+  monitorFilters.append(button);
+}
+monitorSearch.oninput = renderStationsMonitor;
+
 function renderStationsMonitor() {
   const container = document.getElementById('stations-grid');
-  if (!container) return;
-  container.innerHTML = '';
-  let activeCount = 0;
-
-  state.consoles.forEach((c) => {
+  const existingTiles = new Map(Array.from(container.children, tile => [tile.dataset.stationId, tile]));
+  const now = Date.now();
+  const counts = { all:state.consoles.length, free:0, live:0, soon:0, paused:0, expired:0 };
+  const term = monitorSearch.value.trim().toLowerCase();
+  const number = c => Number(c.name.match(/^(?:station|pod|sim(?:ulator)?)\s*(\d+)/i)?.[1] ?? Infinity);
+  const consoles = [...state.consoles].sort((a,b) =>
+    number(a) - number(b) || a.name.localeCompare(b.name,'en',{numeric:true,sensitivity:'base'}));
+  consoles.forEach((c,index) => {
     const session = state.activeSessions[c.id];
-    const tile = document.createElement('div');
-
-    if (!session) {
-      const upcomingBooking = (state.upcomingBookings || []).find(b => b.consoleId === c.id || b.consoleName === c.name);
-      const bookingBadge = upcomingBooking
-        ? `<div class="station-reserved-badge">📅 Res: ${escapeHtml(upcomingBooking.playerName)} (${escapeHtml(new Date(upcomingBooking.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))})</div>`
-        : '';
-
-      tile.className = 'station-tile';
-      tile.innerHTML = `
-        <div class="station-tile-header">
-          <span class="station-tile-title">${escapeHtml(c.name)}</span>
-          <span class="badge-tag tag-avail">Available</span>
-        </div>
-        <div class="station-timer-screen">
-          <div class="timer-nums timer-c-idle">00:00:00</div>
-        </div>
-        <div class="station-player-meta">
-          <span class="player-meta-lbl">Status</span>
-          <span class="player-meta-name" style="color: #64748b;">Ready for player</span>
-          ${bookingBadge}
-        </div>
-        <div class="station-tile-actions" style="grid-template-columns: 1fr;">
-          <button class="btn btn-primary btn-sm btn-block" onclick="quickAssign('${c.id}')">Assign Station</button>
-        </div>
-      `;
-    } else {
-      activeCount++;
-      const now = Date.now();
-      let remainingSec = 0;
-
-      if (session.isPaused) {
-        remainingSec = Math.max(0, Math.floor(session.pausedRemainingMs / 1000));
-      } else {
-        const remainingMs = session.endTime - now;
-        remainingSec = Math.max(0, Math.floor(remainingMs / 1000));
-      }
-      
-      let badgeClass = 'tag-busy';
-      let badgeText = 'Active';
-      let tileStatus = 'status-busy';
-      let timerColor = 'timer-c-busy';
-      let timerSubHtml = '';
-
-      const endTimeStr = new Date(session.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-      if (session.isPaused) {
-        badgeClass = 'tag-paused';
-        badgeText = 'PAUSED';
-        tileStatus = 'status-paused';
-        timerColor = 'timer-c-paused';
-        timerSubHtml = `<div class="timer-sub-label">Session Paused</div>`;
-      } else if (remainingSec === 0) {
-        const overtimeSec = Math.max(0, Math.floor((now - session.endTime) / 1000));
-        badgeClass = 'tag-danger';
-        badgeText = 'EXPIRED';
-        tileStatus = 'status-expired';
-        timerColor = 'timer-c-danger';
-        timerSubHtml = `<div class="timer-sub-label timer-sub-expired">⚠️ Overtime: +${formatTime(overtimeSec)} • Expired at ${endTimeStr}</div>`;
-        if (!session.expiredAlertFired) {
-          session.expiredAlertFired = true;
-          playExpireChime();
-        }
-      } else if (remainingSec < 900) { // Under 15m
-        badgeClass = 'tag-warn';
-        badgeText = '< 15m Left';
-        tileStatus = 'status-warn';
-        timerColor = 'timer-c-warn';
-        timerSubHtml = `<div class="timer-sub-label">Ends at ${endTimeStr}</div>`;
-      } else {
-        timerSubHtml = `<div class="timer-sub-label">Ends at ${endTimeStr}</div>`;
-      }
-
-      const overtimeSec = remainingSec === 0 && !session.isPaused 
-        ? Math.max(0, Math.floor((now - session.endTime) / 1000)) 
-        : 0;
-
-      tile.className = `station-tile ${tileStatus}`;
-      tile.innerHTML = `
-        <div class="station-tile-header">
-          <span class="station-tile-title">${escapeHtml(c.name)}</span>
-          <span class="badge-tag ${badgeClass}">${badgeText}</span>
-        </div>
-        <div class="station-timer-screen">
-          <div class="timer-nums ${timerColor}">
-            ${remainingSec === 0 && !session.isPaused ? `+${formatTime(overtimeSec)}` : formatTime(remainingSec)}
-          </div>
-          ${timerSubHtml}
-        </div>
-        <div class="station-player-meta">
-          <span class="player-meta-lbl">${remainingSec === 0 && !session.isPaused ? 'Expired Player' : 'Player'}</span>
-          <span class="player-meta-name">${escapeHtml(session.playerName)} ${session.controllers > 0 ? `(+${escapeHtml(session.controllers)} Ctrl)` : ''}</span>
-        </div>
-        <div class="station-tile-actions">
-          <button class="btn btn-primary btn-sm" onclick="openExtendModal('${c.id}')">+ Add Time</button>
-          <button class="btn btn-subtle btn-sm" onclick="openTransferModal('${c.id}')">Transfer</button>
-          <button class="btn btn-subtle btn-sm" onclick="togglePauseSession('${c.id}')">${session.isPaused ? 'Resume' : 'Pause'}</button>
-          <button class="btn btn-subtle btn-sm text-danger" onclick="endSession('${c.id}')">${remainingSec === 0 ? 'Check Out' : 'End'}</button>
-        </div>
-      `;
+    const open = session?.billingType === 'POSTPAID';
+    const paused = session?.isPaused;
+    const left = paused ? session.pausedRemainingMs : session?.endTime - now;
+    const key = !session ? 'free' : paused ? 'paused' : open ? 'live' :
+      left <= 0 ? 'expired' : left <= 900000 ? 'soon' : 'live';
+    counts[key]++;
+    if (key === 'expired' && !session.expiredAlertFired) {
+      session.expiredAlertFired = true;
+      playExpireChime();
     }
-
-    container.appendChild(tile);
+    const parts = c.name.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+    const name = (parts?.[1] || c.name).trim().replace(/^(station|pod|sim)\s*(\d+)$/i,
+      (_,prefix,n) => prefix[0].toUpperCase()+prefix.slice(1).toLowerCase()+' '+n);
+    const platform = (parts?.[2] || c.type || '').trim();
+    const booking = !session && state.upcomingBookings?.find(b => b.consoleId === c.id || b.consoleName === c.name);
+    const clock = time => new Date(time).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    const player = session ? (session.playerName || 'Walk-in') + (session.controllers > 0 ? ' · +' + session.controllers + ' controllers' : '') :
+      booking ? 'Reserved · ' + booking.playerName + ' · ' + clock(booking.startTime) : 'PKR ' + (c.rate ?? state.baseRate) + ' / hour';
+    const detail = !session ? 'Ready to play' : open ? 'Pay on exit · elapsed' : paused ? 'Time remaining' :
+      (key === 'expired' ? 'Ended ' : 'Ends ') + clock(session.endTime);
+    const extras = session?.addons?.map(x => x.quantity + ' × ' + x.name).join(', ') || '';
+    const actions = !session ? [['Assign station', 'quickAssign']] :
+      open ? [['Settle & print','settleDeskPostpaid']] :
+      [['+ Time','openExtendModal'],['Move','openTransferModal'],[paused?'Resume':'Pause','togglePauseSession'],[key==='expired'?'Checkout':'End','endSession']];
+    const signature = JSON.stringify([key,name,platform,player,detail,extras,open,!!booking]);
+    const id = String(c.id);
+    let tile = existingTiles.get(id);
+    if (!tile || tile.dataset.renderSignature !== signature) {
+      const previous = tile;
+      tile = document.createElement('article');
+      tile.dataset.stationId = id;
+      tile.dataset.status = key;
+      tile.dataset.renderSignature = signature;
+      tile.className = 'desk-timer';
+      tile.innerHTML = `
+        <div class="timer-heading">
+          <div><h3>${escapeHtml(name)}</h3><small>${escapeHtml(platform)}</small></div>
+          <span>${statuses[key]}</span>
+        </div>
+        <div class="timer-value">${session ? '' : 'Ready to play'}</div>
+        <div class="timer-detail">${session ? escapeHtml(detail) : ''}</div>
+        <div class="timer-person ${booking ? 'reserved' : ''}">${escapeHtml(player)}</div>
+        ${extras ? '<small>'+escapeHtml(extras)+'</small>' : ''}
+        <div class="timer-actions"></div>`;
+      for (const [label,handler] of actions) {
+        const button = document.createElement('button');
+        button.textContent = label;
+        button.onclick = () => window[handler](c.id);
+        tile.lastElementChild.append(button);
+      }
+      if (previous) previous.replaceWith(tile);
+    }
+    existingTiles.delete(id);
+    if (container.children[index] !== tile) container.insertBefore(tile,container.children[index] || null);
+    tile.hidden = (monitorFilter !== 'all' && key !== monitorFilter) ||
+      ![name,platform,player,c.name,c.type].join(' ').toLowerCase().includes(term);
+    if (session) {
+      const seconds = open ? Math.floor(((session.pausedAt || now) - session.startTime - (session.pausedMs || 0))/1000) :
+        key === 'expired' ? Math.floor(-left/1000) : Math.ceil(left/1000);
+      const value = Number.isFinite(seconds) ? (key === 'expired' ? '+' : '') + formatTime(Math.max(0,seconds)) : '—';
+      const timer = tile.querySelector('.timer-value');
+      if (timer.textContent !== value) timer.textContent = value;
+    }
   });
-
+  for (const tile of existingTiles.values()) tile.remove();
+  for (const button of monitorFilters.children) {
+    const key = button.dataset.status;
+    button.setAttribute('aria-pressed', String(key === monitorFilter));
+    button.firstElementChild.textContent = counts[key];
+  }
+  document.getElementById('monitor-empty').hidden = !!container.querySelector(':not([hidden]).desk-timer');
+  const activeCount = counts.all - counts.free;
   const countBadge = document.getElementById('active-sessions-count');
   if (countBadge) countBadge.textContent = activeCount;
   const activeStat = document.getElementById('stat-active-players');
@@ -566,7 +621,35 @@ function renderStationsMonitor() {
 }
 
 // 5. Render Waitlist
+let sharingQueue=false;
+let queueBusy=false;
+async function syncSharedQueue(entries) {
+  if(queueBusy)return;
+  sharingQueue=true;
+  queueBusy=true;
+  try {
+    const local=state.waitlist.filter(q=>!q.remoteId);
+    state.waitlist=[...entries.map(q=>({remoteId:q.id,name:q.name,station:state.consoles.find(c=>c.id===q.requested)?.name||q.requested,consoleId:q.requested,addedAt:Date.parse(q.createdAt)})),...local.filter(q=>!entries.some(e=>e.id===q.ref))];
+    for(const q of local){
+      if(!state.waitlist.includes(q))continue;
+      const target=state.consoles.find(c=>c.id===q.consoleId||c.name===q.station);
+      if(!target)continue;
+      q.ref ||= crypto.randomUUID();
+      saveState();
+      const res=await window.terminalAPI.sessionAction('WAITLIST_ADD',{mutationId:q.ref,name:q.name,consoleId:target.id});
+      if(res.entry?.status==='WAITING')q.remoteId=res.entry.id;
+      else if(res.entry)state.waitlist=state.waitlist.filter(x=>x!==q);
+    }
+    saveState();
+  }catch{sharingQueue=false}finally{queueBusy=false;renderWaitlist()}
+}
 function renderWaitlist() {
+  const select=document.getElementById('waitlist-station');
+  if(select && state.consoles.length){
+    const previous=select.value;
+    select.replaceChildren(...state.consoles.map(c=>new Option(c.name,c.id)));
+    if(state.consoles.some(c=>c.id===previous))select.value=previous;
+  }
   const tbody = document.getElementById('waitlist-tbody');
   const countBadge = document.getElementById('waitlist-count');
   if (countBadge) countBadge.textContent = state.waitlist.length;
@@ -584,8 +667,8 @@ function renderWaitlist() {
     const elapsedMins = Math.floor((Date.now() - item.addedAt) / 60000);
     tr.innerHTML = `
       <td>${index + 1}</td>
-      <td><strong>${item.name}</strong></td>
-      <td><span class="badge-tag tag-busy">${item.station}</span></td>
+      <td><strong>${escapeHtml(item.name)}</strong></td>
+      <td><span class="badge-tag tag-busy">${escapeHtml(item.station)}${item.remoteId?'':' · local'}</span></td>
       <td>${elapsedMins}m ago</td>
       <td>
         <button class="btn btn-primary btn-sm" onclick="assignFromWaitlist(${index})">Assign</button>
@@ -780,8 +863,20 @@ if (clearMemberBtn) {
 }
 
 let searchDebounceTimer = null;
+let searchVersion = 0;
+document.getElementById('walk-in').onclick = () => {
+  clearTimeout(searchDebounceTimer);
+  searchVersion++;
+  suggestionsBox.style.display = 'none';
+  setSelectedMember(null);
+  playerInput.value = 'Walk-in';
+  phoneInput.value = '';
+  playerInput.focus();
+  playerInput.select();
+};
 
 async function handleMemberSearch(query) {
+  const version = ++searchVersion;
   if (!query) {
     suggestionsBox.style.display = 'none';
     return;
@@ -823,6 +918,7 @@ async function handleMemberSearch(query) {
     }
   }
 
+  if (version !== searchVersion) return;
   // Combine and deduplicate
   const combined = [];
   const seenNames = new Set();
@@ -879,7 +975,7 @@ async function handleMemberSearch(query) {
 
     item.onclick = () => {
       playerInput.value = m.name;
-      if (phoneInput && m.phone) phoneInput.value = m.phone;
+      if (phoneInput) phoneInput.value = m.phone || '';
       setSelectedMember(m);
       suggestionsBox.style.display = 'none';
     };
@@ -892,6 +988,8 @@ async function handleMemberSearch(query) {
 
 if (playerInput && suggestionsBox) {
   playerInput.oninput = () => {
+    searchVersion++;
+    if (state.selectedMember) { setSelectedMember(null); phoneInput.value = ""; }
     const val = playerInput.value.trim().toLowerCase();
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => handleMemberSearch(val), 150);
@@ -944,6 +1042,7 @@ function getAllUniqueGames() {
 function renderGameSuggestions(query) {
   if (!gameSuggestionsBox) return;
   if (!query) {
+    gameSuggestionsBox.replaceChildren();
     gameSuggestionsBox.style.display = 'none';
     return;
   }
@@ -954,7 +1053,7 @@ function renderGameSuggestions(query) {
   if (matches.length === 0) {
     gameSuggestionsBox.innerHTML = `
       <div class="game-suggestion-item" style="color: #94a3b8; font-size: 0.8rem; cursor: default;">
-        <span>No stations currently have "${query}" installed</span>
+        <span>No stations currently have "${escapeHtml(query)}" installed</span>
       </div>
     `;
     gameSuggestionsBox.style.display = 'block';
@@ -973,7 +1072,7 @@ function renderGameSuggestions(query) {
 
     div.innerHTML = `
       <div>
-        <div class="sugg-title">🎮 ${g.name}</div>
+        <div class="sugg-title">🎮 ${escapeHtml(g.name)}</div>
       </div>
       <div class="sugg-stations">
         ${tagsHtml}
@@ -981,7 +1080,10 @@ function renderGameSuggestions(query) {
     `;
 
     div.onclick = () => {
-      if (gameSearchInput) gameSearchInput.value = g.name;
+      if (gameSearchInput) {
+        gameSearchInput.value = g.name;
+        gameSearchInput.focus();
+      }
       state.gameSearchQuery = g.name;
       gameSuggestionsBox.style.display = 'none';
       
@@ -999,7 +1101,26 @@ function renderGameSuggestions(query) {
   gameSuggestionsBox.style.display = 'block';
 }
 
+function clearGameSearch() {
+  if (gameSearchInput) {
+    gameSearchInput.value = '';
+    gameSearchInput.focus();
+  }
+  state.gameSearchQuery = '';
+  renderGameSuggestions('');
+  renderConsolesSelector();
+}
+
 if (gameSearchInput) {
+  gameSearchInput.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter') event.preventDefault();
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      clearGameSearch();
+    }
+  });
   gameSearchInput.oninput = () => {
     const val = gameSearchInput.value.trim();
     state.gameSearchQuery = val;
@@ -1014,14 +1135,7 @@ if (gameSearchInput) {
   });
 }
 
-if (clearGameSearchBtn) {
-  clearGameSearchBtn.onclick = () => {
-    if (gameSearchInput) gameSearchInput.value = '';
-    state.gameSearchQuery = '';
-    if (gameSuggestionsBox) gameSuggestionsBox.style.display = 'none';
-    renderConsolesSelector();
-  };
-}
+if (clearGameSearchBtn) clearGameSearchBtn.onclick = clearGameSearch;
 
 function renderGamesLibraryGrid(filterQuery = '') {
   if (!gamesLibraryGrid) return;
@@ -1223,16 +1337,13 @@ document.getElementById('admin-pin-submit-btn').onclick = async () => {
   }
 };
 
-document.getElementById('admin-pin-cancel-btn').onclick = () => {
-  closeAdminPinModal();
-  switchTab('register');
-};
+document.getElementById('admin-pin-cancel-btn').onclick = closeAdminPinModal;
 
 document.getElementById('admin-lock-btn').onclick = () => {
   state.isAdminUnlocked = false;
   document.getElementById('admin-lock-badge').textContent = '🔒';
   document.getElementById('admin-lock-btn').style.display = 'none';
-  switchTab('register');
+  switchTab(deskTabToRestore(state.lastDeskTab));
   alert('Admin controls locked.');
 };
 
@@ -1348,6 +1459,7 @@ document.getElementById('admin-add-station-form').onsubmit = (e) => {
 
   const id = `station_${Date.now()}`;
   state.consoles.push({ id, name, type, rate: customRate });
+  state.catalogReady.consoles = true;
   saveState();
   renderConsolesSelector();
   renderStationsMonitor();
@@ -1360,6 +1472,7 @@ document.getElementById('admin-add-station-form').onsubmit = (e) => {
 window.adminDeleteStation = function(index) {
   if (confirm('Are you sure you want to remove this station?')) {
     const removed = state.consoles.splice(index, 1)[0];
+    state.catalogReady.consoles = true;
     delete state.activeSessions[removed.id];
     saveState();
     renderConsolesSelector();
@@ -1386,6 +1499,7 @@ document.getElementById('admin-add-snack-form').onsubmit = (e) => {
 
   const id = `snack_${Date.now()}`;
   state.snacks.push({ id, name, price });
+  state.catalogReady.snacks = true;
   saveState();
   renderSnacks();
   renderAdminSnacks();
@@ -1397,6 +1511,7 @@ document.getElementById('admin-add-snack-form').onsubmit = (e) => {
 window.adminDeleteSnack = function(index) {
   if (confirm('Delete this item from cafe menu?')) {
     state.snacks.splice(index, 1);
+    state.catalogReady.snacks = true;
     saveState();
     renderSnacks();
     renderAdminSnacks();
@@ -1500,32 +1615,200 @@ window.quickAssign = function quickAssign(consoleId) {
   }, 50);
 };
 
+
+let bookingBusy = false;
+function renderBookings() {
+  const container = document.getElementById('bookings-list');
+  container.replaceChildren();
+  const bookings = state.upcomingBookings;
+  if (!bookings.length) {
+    container.textContent = 'No upcoming bookings.';
+    return;
+  }
+  for (const booking of bookings) {
+    const row = document.createElement('div');
+    row.className = 'monitor-topbar';
+    const info = document.createElement('strong');
+    info.textContent = [booking.playerName, booking.consoleName, new Date(booking.startTime).toLocaleString(), booking.status].filter(Boolean).join(' · ');
+    row.append(info);
+    for (const [operation, label] of [['CONFIRM', 'Confirm'], ['CHECK_IN', 'Check in & print'], ['CANCEL', 'Cancel']]) {
+      if (operation === 'CONFIRM' && booking.status !== 'PENDING') continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-subtle btn-sm';
+      button.textContent = label;
+      button.disabled = bookingBusy || !state.isCloudConnected || (operation === 'CHECK_IN' && !Number.isFinite(booking.checkInTotal));
+      button.addEventListener('click', async () => {
+        if (bookingBusy) return;
+        const paymentMethod = document.getElementById('booking-payment-method').value;
+        if (operation === 'CANCEL' && !confirm('Cancel this booking?')) return;
+        if (operation === 'CHECK_IN' && !confirm('Check in ' + booking.playerName + ' and record PKR ' + booking.checkInTotal + ' by ' + paymentMethod + '?')) return;
+        bookingBusy = true;
+        renderBookings();
+        try {
+          const result = await window.terminalAPI.bookingAction({ operation, bookingId: booking.id, paymentMethod, quotedTotal: booking.checkInTotal });
+          if (!result.success) throw new Error(result.error);
+          if (result.order) recordDeskPayment(result.order, 'Booking check-in');
+          await syncWithCloudDatabase();
+        } catch (error) {
+          alert(error.message || 'Booking change could not be confirmed. Refresh before retrying.');
+        } finally {
+          bookingBusy = false;
+          renderBookings();
+        }
+      });
+      row.append(button);
+    }
+    container.append(row);
+  }
+}
+
+function recordDeskPayment(order, description) {
+  const timestamp = new Date(order.createdAt || Date.now());
+  const items = order.items || [];
+  const total = order.totalAmount;
+  const exists = order.id && state.sales.some(sale => sale.orderId === order.id);
+  if (!exists) {
+    const time = timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    state.sales.unshift({ orderId: order.id, time, summary: description, amount: total, paymentMethod: order.paymentMethod, type: 'session' });
+    state.history.unshift({ orderId: order.id, time, description, items, paymentMethod: order.paymentMethod, type: 'session' });
+    saveState();
+  }
+  showReceiptModal({
+    token: order.id?.slice(-8),
+    time: timestamp.toLocaleString(),
+    paymentMethod: order.paymentMethod,
+    items,
+    sessions: [],
+    total,
+  });
+}
+
+let postpaidBusy = false;
+document.getElementById('start-postpaid-btn').onclick = async () => {
+  const consoleId = state.selectedConsoleId;
+  const guestName = document.getElementById('player-name').value.trim();
+  if (postpaidBusy || checkoutInProgress) return;
+  if (!consoleId || !guestName || state.activeSessions[consoleId]) {
+    const formError = document.getElementById('session-form-error');
+    formError.textContent = 'Choose a free station and enter the player name.';
+    formError.hidden = false;
+    return;
+  }
+  if (state.cart.some(item => item.consoleId === consoleId)) {
+    alert('Remove this station from the prepaid cart before starting an open session.');
+    return;
+  }
+  document.getElementById('session-form-error').hidden = true;
+  const mutationId = 'desk_open_' + crypto.randomUUID();
+  const startTime = Date.now();
+  const userId = state.selectedMember?.id || null;
+  const extraControllers = state.selectedControllersCount;
+  postpaidBusy = true;
+  try {
+    const result = await window.terminalAPI.sessionAction('START_POSTPAID', {
+      mutationId, consoleId, guestName, userId, extraControllers, occurredAt: new Date(startTime).toISOString(),
+    });
+    if (!result.success) throw new Error(result.error);
+    state.activeSessions[consoleId] = {
+      id: result.session?.id,
+      clientRef: mutationId,
+      playerName: guestName,
+      startTime: new Date(result.session?.startTime || startTime).getTime(),
+      endTime: new Date(result.session?.endTime || startTime + 86400000).getTime(),
+      billingType: 'POSTPAID',
+      controllers: extraControllers,
+      userId,
+    };
+    await saveState();
+    document.getElementById('player-name').value = '';
+    document.getElementById('player-phone').value = '';
+    setSelectedMember(null);
+    state.selectedConsoleId = null;
+    if (result.isOffline) setCloudStatus(false);
+    switchTab('monitor');
+  } catch (error) {
+    alert(error.message || 'Could not start the session.');
+  } finally {
+    postpaidBusy = false;
+  }
+};
+
+window.settleDeskPostpaid = async function settleDeskPostpaid(consoleId) {
+  const session = state.activeSessions[consoleId];
+  const station = state.consoles.find(item => item.id === consoleId);
+  if (postpaidBusy || !session || !station) return;
+  if(session.tabVersion!=null && (session.addons?.length||session.pausedMs||session.isPaused||sharingQueue)){
+    const elapsed=(session.pausedAt||Date.now())-session.startTime-(session.pausedMs||0);
+    const game=session.billingType==='POSTPAID'?Math.ceil(Math.max(.5,elapsed/3600000)*(station.rate??state.baseRate)+(session.controllers||0)*state.ctrlRate):0;
+    const quotedTotal=game+(session.addons||[]).reduce((n,x)=>n+x.price*x.quantity,0);
+    if(!confirm('Settle PKR '+quotedTotal+' by '+state.paymentMethod+'?'))return;
+    postpaidBusy=true;
+    try{
+      const res=await window.terminalAPI.sessionAction('TAB_SETTLE',{sessionId:session.id,version:session.tabVersion,quotedTotal,paymentMethod:state.paymentMethod,mutationId:'desk_tab_'+session.id});
+      if(!res.success)throw Error(res.error);
+      delete state.activeSessions[consoleId];
+      if(res.order)recordDeskPayment(res.order,'Tab settlement');
+      renderStationsMonitor();
+    }catch(err){alert(err.message)}finally{postpaidBusy=false;await syncWithCloudDatabase()}
+    return;
+  }
+  if(session.billingType!=='POSTPAID')return;
+  const now = Date.now();
+  const rate = station.rate ?? state.baseRate;
+  const totalAmount = Math.ceil(Math.max(0.5, (now - session.startTime) / 3600000) * rate + (session.controllers || 0) * state.ctrlRate);
+  const paymentMethod = state.paymentMethod;
+  if (!confirm('Settle PKR ' + totalAmount + ' by ' + paymentMethod + '?')) return;
+  const items = [{ name: station.name + ' open session', price: totalAmount, quantity: 1, type: 'session' }];
+  const mutationId = session.settlementRef ||= 'desk_settle_' + crypto.randomUUID();
+  postpaidBusy = true;
+  try {
+    const result = await window.terminalAPI.sessionAction('SETTLE_POSTPAID', {
+      sessionId: session.id, sessionRef: session.clientRef, consoleId, mutationId,
+      totalAmount, paymentMethod, items, occurredAt: new Date(now).toISOString(),
+    });
+    if (!result.success) throw new Error(result.error);
+    delete state.activeSessions[consoleId];
+    if (result.isOffline) setCloudStatus(false);
+    recordDeskPayment(result.order || { id: mutationId, totalAmount, paymentMethod, items }, 'Open session settlement');
+    renderStationsMonitor();
+  } catch (error) {
+    alert(error.message || 'Could not confirm payment.');
+  } finally {
+    postpaidBusy = false;
+  }
+};
+
 // Form Submission
 document.getElementById('session-form').onsubmit = (e) => {
   e.preventDefault();
   const name = document.getElementById('player-name').value.trim();
   const phone = document.getElementById('player-phone').value.trim();
 
-  if (!state.selectedConsoleId) {
-    alert('Please select an available station.');
+  const formError = document.getElementById('session-form-error');
+  const consoleObj = state.consoles.find(c => c.id === state.selectedConsoleId);
+  if (!consoleObj) {
+    formError.textContent = 'Select an available station before adding the session.';
+    formError.hidden = false;
     return;
   }
+  formError.hidden = true;
 
-  // Update member directory
-  const existingMember = state.members.find(m => m.name.toLowerCase() === name.toLowerCase());
-  if (existingMember) {
-    existingMember.visits = (existingMember.visits || 1) + 1;
-    if (phone) existingMember.phone = phone;
-  } else {
-    state.members.push({ name, phone, visits: 1 });
+  if (name.toLowerCase() !== 'walk-in') {
+    // Update member directory
+    const existingMember = state.members.find(m => m.name.toLowerCase() === name.toLowerCase());
+    if (existingMember) {
+      existingMember.visits = (existingMember.visits || 1) + 1;
+      if (phone) existingMember.phone = phone;
+    } else {
+      state.members.push({ name, phone, visits: 1 });
+    }
   }
 
   const durationHours = state.selectedDurationHours;
-  const sessionCost = Math.round(durationHours * state.baseRate);
+  const sessionCost = durationHours * (consoleObj?.rate ?? state.baseRate);
   const ctrlCost = state.selectedControllersCount * state.ctrlRate;
-  const totalCost = sessionCost + ctrlCost;
-
-  const consoleObj = state.consoles.find(c => c.id === state.selectedConsoleId);
+  const totalCost = Math.round((sessionCost + ctrlCost) * 100) / 100;
 
   addToCart({
     type: 'session',
@@ -1551,13 +1834,21 @@ document.getElementById('session-form').onsubmit = (e) => {
 };
 
 // Checkout & Slip Printing
-document.getElementById('checkout-btn').onclick = () => {
-  if (state.cart.length === 0) return;
+document.getElementById('checkout-btn').onclick = async () => {
+  if (checkoutInProgress || postpaidBusy || state.cart.length === 0) return;
+  const saleItems = [...state.cart];
+  const paymentMethod = state.paymentMethod;
+  const discountPercent = state.discountPercent;
 
   const subtotal = state.cart.reduce((sum, item) => sum + item.price, 0);
   const discountAmount = Math.round(subtotal * (state.discountPercent / 100));
   const finalTotal = Math.max(0, subtotal - discountAmount);
-  const now = Date.now();
+  const signature = JSON.stringify([saleItems, paymentMethod, discountPercent]);
+  if (checkoutDraft?.signature !== signature) {
+    checkoutDraft = { signature, mutationId: 'desk_' + globalThis.crypto.randomUUID(), now: Date.now() };
+  }
+  const { now, mutationId } = checkoutDraft;
+  const localSessions = [];
 
   const sessionData = [];
   const cloudSessionData = [];
@@ -1565,7 +1856,7 @@ document.getElementById('checkout-btn').onclick = () => {
   state.cart.forEach((item) => {
     if (item.type === 'session') {
       const durationMs = item.durationHours * 3600 * 1000;
-      state.activeSessions[item.consoleId] = {
+      localSessions.push([item.consoleId, {
         playerName: item.playerName,
         phone: item.phone,
         userId: item.userId || null,
@@ -1575,7 +1866,7 @@ document.getElementById('checkout-btn').onclick = () => {
         controllers: item.controllers,
         totalPaid: item.price,
         isPaused: false,
-      };
+      }]);
 
       sessionData.push({
         stationName: item.consoleName || item.name,
@@ -1593,30 +1884,15 @@ document.getElementById('checkout-btn').onclick = () => {
         userId: item.userId || null,
         durationHours: item.durationHours,
         durationSeconds: item.durationHours * 3600,
+        extraControllers: item.controllers || 0,
       });
     }
   });
 
-  const description = state.cart.map(i => i.name).join(', ');
-  
-  state.history.unshift({
-    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    description: state.discountPercent > 0 ? `${description} (${state.discountPercent}% OFF)` : description,
-    paymentMethod: state.paymentMethod,
-    items: [...state.cart],
-    type: sessionData.length > 0 ? 'session' : 'snack',
-  });
-
-  state.sales.unshift({
-    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    summary: state.discountPercent > 0 ? `${description} (${state.discountPercent}% OFF)` : description,
-    amount: finalTotal,
-    paymentMethod: state.paymentMethod,
-    type: sessionData.length > 0 ? 'session' : 'snack',
-  });
-
   // Prepare Cloud Payload
   const orderPayload = {
+    mutationId,
+    occurredAt: new Date(now).toISOString(),
     cartItems: state.cart.map(c => ({
       id: c.id,
       name: c.name,
@@ -1626,49 +1902,60 @@ document.getElementById('checkout-btn').onclick = () => {
     })),
     totalAmount: finalTotal,
     discountPercent: state.discountPercent,
-    paymentMethod: state.paymentMethod,
+    paymentMethod,
     sessionData: cloudSessionData,
     walkInName: cloudSessionData[0]?.playerName || null,
     walkInPhone: cloudSessionData[0]?.phone || null,
     userId: cloudSessionData[0]?.userId || null,
   };
 
-  // Commit to Cloud Database in real time
-  if (window.terminalAPI?.checkoutOrder) {
-    window.terminalAPI.checkoutOrder(orderPayload).then((res) => {
-      if (res && res.success && !res.isOffline) {
-        setCloudStatus(true);
-        console.log('[Cloud DB] Order synced to Supabase successfully:', res);
-        if (res.updatedProfile) {
-          console.log(`[Loyalty] Updated member profile: ${res.updatedProfile.loyaltyPoints} pts, Rank: ${res.updatedProfile.rank}`);
-        }
-      } else if (res && res.isOffline) {
-        setCloudStatus(false);
-        console.warn('[Cloud DB] Offline mode — order queued in local reception database.');
-      } else {
-        console.warn('[Cloud DB] Sync failed or offline. Queued for background sync:', res?.error);
-        setCloudStatus(false);
-        queueOfflineMutation('CHECKOUT', orderPayload);
-      }
-    }).catch((err) => {
-      console.warn('[Cloud DB] Network error. Queued for background sync:', err);
-      setCloudStatus(false);
-      queueOfflineMutation('CHECKOUT', orderPayload);
-    });
+  checkoutInProgress = true;
+  renderCart();
+  let result;
+  try {
+    result = await window.terminalAPI.checkoutOrder(orderPayload);
+    if (!result?.success) throw new Error(result?.error || 'Sale could not be confirmed.');
+  } catch (error) {
+    alert(error.message);
+    return;
+  } finally {
+    checkoutInProgress = false;
+    renderCart();
   }
+  checkoutDraft = null;
+  setCloudStatus(!result.isOffline);
+  for (const [consoleId, session] of localSessions) state.activeSessions[consoleId] = session;
+  const chargedTotal = Number(result.totalAmount ?? result.order?.totalAmount ?? finalTotal);
+  const description = saleItems.map(i => i.name).join(', ');
+
+  state.history.unshift({
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    description: state.discountPercent > 0 ? `${description} (${state.discountPercent}% OFF)` : description,
+    paymentMethod,
+    items: [...saleItems],
+    type: sessionData.length > 0 ? 'session' : 'snack',
+  });
+
+  state.sales.unshift({
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    summary: state.discountPercent > 0 ? `${description} (${state.discountPercent}% OFF)` : description,
+    amount: chargedTotal,
+    paymentMethod,
+    type: sessionData.length > 0 ? 'session' : 'snack',
+  });
 
   showReceiptModal({
     token: Math.floor(1000 + Math.random() * 9000),
     sessions: sessionData,
-    items: [...state.cart],
+    items: [...saleItems],
     discount: state.discountPercent,
     discountAmount: discountAmount,
-    total: finalTotal,
-    paymentMethod: state.paymentMethod,
+    total: chargedTotal,
+    paymentMethod,
     time: new Date().toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
   });
 
-  state.cart = [];
+  state.cart = state.cart.filter(item => !saleItems.includes(item));
   state.discountPercent = 0;
   document.querySelectorAll('.disc-chip').forEach(b => b.classList.toggle('active', b.dataset.disc === '0'));
   saveState();
@@ -1689,11 +1976,11 @@ function showReceiptModal(receipt) {
     receipt.sessions.forEach(s => {
       sessionHtml += `
         <div class="receipt-station-box">
-          <div class="receipt-station-hdr">${s.stationName.toUpperCase()}</div>
-          <div class="receipt-item-row"><span>Player:</span><strong>${s.playerName}</strong></div>
-          <div class="receipt-item-row"><span>Start Time:</span><span>${s.startTime}</span></div>
-          <div class="receipt-item-row"><span>End Time:</span><span style="font-weight: 800;">${s.endTime}</span></div>
-          <div class="receipt-item-row"><span>Duration:</span><span>${s.duration} ${s.controllers > 0 ? `(+${s.controllers} Ctrl)` : ''}</span></div>
+          <div class="receipt-station-hdr">${escapeHtml(s.stationName.toUpperCase())}</div>
+          <div class="receipt-item-row"><span>Player:</span><strong>${escapeHtml(s.playerName)}</strong></div>
+          <div class="receipt-item-row"><span>Start Time:</span><span>${escapeHtml(s.startTime)}</span></div>
+          <div class="receipt-item-row"><span>End Time:</span><span style="font-weight: 800;">${escapeHtml(s.endTime)}</span></div>
+          <div class="receipt-item-row"><span>Duration:</span><span>${escapeHtml(s.duration)} ${s.controllers > 0 ? `(+${escapeHtml(s.controllers)} Ctrl)` : ''}</span></div>
         </div>
       `;
     });
@@ -1701,10 +1988,10 @@ function showReceiptModal(receipt) {
 
   infoEl.innerHTML = `
     <div class="receipt-item-row" style="font-weight: 800;">
-      <span>TOKEN #:</span><span>#${receipt.token || '001'}</span>
+      <span>TOKEN #:</span><span>#${escapeHtml(receipt.token || '001')}</span>
     </div>
-    <div class="receipt-item-row"><span>Date & Time:</span><span>${receipt.time}</span></div>
-    <div class="receipt-item-row"><span>Payment:</span><span>${receipt.paymentMethod.toUpperCase()}</span></div>
+    <div class="receipt-item-row"><span>Date & Time:</span><span>${escapeHtml(receipt.time)}</span></div>
+    <div class="receipt-item-row"><span>Payment:</span><span>${escapeHtml(receipt.paymentMethod.toUpperCase())}</span></div>
     ${sessionHtml}
   `;
 
@@ -1712,8 +1999,8 @@ function showReceiptModal(receipt) {
   receipt.items.forEach((item) => {
     itemsEl.innerHTML += `
       <div class="receipt-item-row">
-        <span>${item.name}</span>
-        <span style="font-weight: 700;">PKR ${item.price}</span>
+        <span>${escapeHtml(item.name)}</span>
+        <span style="font-weight: 700;">PKR ${escapeHtml(item.price)}</span>
       </div>
     `;
   });
@@ -1721,8 +2008,8 @@ function showReceiptModal(receipt) {
   if (receipt.discount > 0) {
     itemsEl.innerHTML += `
       <div class="receipt-item-row receipt-discount-row">
-        <span>Discount (${receipt.discount}%):</span>
-        <span>- PKR ${receipt.discountAmount}</span>
+        <span>Discount (${escapeHtml(receipt.discount)}%):</span>
+        <span>- PKR ${escapeHtml(receipt.discountAmount)}</span>
       </div>
     `;
   }
@@ -1730,7 +2017,7 @@ function showReceiptModal(receipt) {
   totalEl.innerHTML = `
     <div class="receipt-item-row receipt-total-row">
       <span>TOTAL PAID:</span>
-      <span>PKR ${receipt.total}</span>
+      <span>PKR ${escapeHtml(receipt.total)}</span>
     </div>
   `;
 
@@ -1748,7 +2035,9 @@ document.getElementById('close-receipt-btn').onclick = () => {
 
 document.getElementById('print-receipt-btn').onclick = () => {
   if (window.electronAPI?.printReceipt) {
-    window.electronAPI.printReceipt({ silent: false });
+    window.electronAPI.printReceipt({ silent: false }).then(printed => {
+      if (!printed) alert('The receipt was not printed. Check the printer and retry.');
+    }).catch(error => alert(error.message || 'Could not print the receipt.'));
   } else {
     window.print();
   }
@@ -1865,6 +2154,7 @@ document.getElementById('confirm-extend-btn').onclick = () => {
 };
 
 window.endSession = function(consoleId) {
+  if(state.activeSessions[consoleId]?.addons?.length)return window.settleDeskPostpaid(consoleId);
   if (confirm('End this gaming session early? Station will become free.')) {
     delete state.activeSessions[consoleId];
     if (window.terminalAPI?.sessionAction) {
@@ -1890,7 +2180,7 @@ document.getElementById('waitlist-form').onsubmit = (e) => {
   const name = document.getElementById('waitlist-name').value.trim();
   const station = document.getElementById('waitlist-station').value;
 
-  state.waitlist.push({ name, station, addedAt: Date.now() });
+  state.waitlist.push({ name, consoleId:station, station:state.consoles.find(c=>c.id===station)?.name||station, addedAt: Date.now() });
   document.getElementById('waitlist-name').value = '';
   saveState();
   renderWaitlist();
@@ -1900,15 +2190,32 @@ document.getElementById('quick-waitlist-btn').onclick = () => {
   const name = document.getElementById('player-name').value.trim();
   if (!name) return alert('Enter player name first.');
 
-  state.waitlist.push({ name, station: 'Any Station', addedAt: Date.now() });
+  const station=state.consoles.find(c=>c.id===state.selectedConsoleId);
+  if(!station){switchTab('waitlist');document.getElementById('waitlist-name').value=name;return}
+  state.waitlist.push({name,station:station.name,consoleId:station.id,addedAt:Date.now()});
   document.getElementById('player-name').value = '';
   saveState();
   renderWaitlist();
   switchTab('waitlist');
 };
 
+async function changeSharedEntry(item,approve){
+  if(queueBusy||!sharingQueue)return alert('Reconnect and refresh the shared queue first.');
+  if(!confirm(approve?'Approve '+item.name+' for a pay-on-exit session on '+item.station+'?':'Remove '+item.name+' from the queue?'))return;
+  queueBusy=true;
+  try{
+    const result=await window.terminalAPI.sessionAction(approve?'WAITLIST_START':'WAITLIST_CANCEL',{id:item.remoteId,consoleId:item.consoleId,mutationId:'seat_'+item.remoteId});
+    if(!result.success)throw Error(result.error);
+    state.waitlist=state.waitlist.filter(q=>q!==item);
+    saveState();
+    renderWaitlist();
+  }catch(err){alert(err.message)}finally{queueBusy=false;await syncWithCloudDatabase()}
+}
 window.assignFromWaitlist = function(index) {
   const item = state.waitlist[index];
+  if(queueBusy)return;
+  if(item.remoteId)return changeSharedEntry(item,true);
+  if(sharingQueue&&item.consoleId)return syncWithCloudDatabase();
   document.getElementById('player-name').value = item.name;
   state.waitlist.splice(index, 1);
   saveState();
@@ -1917,6 +2224,8 @@ window.assignFromWaitlist = function(index) {
 };
 
 window.removeFromWaitlist = function(index) {
+  if(queueBusy)return;
+  if(state.waitlist[index].remoteId)return changeSharedEntry(state.waitlist[index],false);
   state.waitlist.splice(index, 1);
   saveState();
   renderWaitlist();
@@ -1962,24 +2271,79 @@ document.getElementById('clear-cart-btn').onclick = () => {
 };
 
 // Tab Switcher
-function switchTab(tabId) {
-  if (tabId === 'admin') {
-    if (!checkAdminAuth()) {
-      const hasActivePanel = Boolean(document.querySelector('.view-panel.active'));
-      if (!hasActivePanel) {
-        switchTab('register');
-      }
-      return;
-    }
-  }
+const podEl=id=>document.getElementById('pods-'+id);
+let podState=null,requesting=false;
+function showPlan(){
+ const plan=podState?.plans[podEl('target').value]||podState?.plans.all;
+ podEl('short').value=plan?.short.join(', ')??'10, 20';
+ podEl('long').value=plan?.long.join(', ')??'15, 30, 45';
+ podEl('duration').value=plan?.seconds||10;
+ podEl('list').replaceChildren();
+ for(const name of podState.catalog){
+  const label=document.createElement('label'),box=document.createElement('input');
+  box.type='checkbox';box.value=name;box.checked=plan?.files.some(f=>f.name===name)||false;
+  label.append(box,document.createTextNode(name));podEl('list').append(label);
+ }
+ if(!podState.catalog.length)podEl('list').textContent='Add videos or images to Promotions, then refresh.';
+}
+function renderEnrollmentStations(){
+ const list=state.consoles.map(c=>[c.name,c.id]);
+ for(const [key,prefix] of [['station',''],['target','station:']]){
+   const el=podEl(key),sel=el.value;
+   el.replaceChildren(...list.map(([name,id])=>new Option(name,prefix+id)));
+   if(prefix)el.prepend(new Option('All stations','all'));
+   el.value=[...el.options].some(o=>o.value===sel)?sel:el.options[0]?.value;
+ }
+ podManager('list',{},true);
+}
+async function podManager(action,arg={},reset=false){
+ if(requesting)return;
+ requesting=true;
+ const msg=podEl('msg');
+ if(action==='sync')msg.textContent='Preparing media…';
+ try{
+   const result=await window.terminalAPI.pods(action,arg);
+   podState=result;
+   if(reset)showPlan();
+   podEl('fleet').replaceChildren();
+   for(const d of result.devices){
+    const row=document.createElement('div'),btn=document.createElement('button');
+    row.textContent=(state.consoles.find(c=>c.id===d.id)?.name||d.id)+' · '+d.status;
+    btn.className='btn btn-subtle';btn.textContent='Unpair';
+    btn.onclick=()=>{if(confirm('Disconnect this tablet?'))podManager('remove',{id:d.id})};
+    row.append(btn);podEl('fleet').append(row);
+   }
+   if(!result.devices.length)podEl('fleet').textContent='No tablets paired yet.';
+   if(action==='pair'){podEl('code').value='';msg.textContent='Paired. Waiting for the tablet to connect.'}
+   if(action==='sync')msg.textContent='Playlist published. Check each tablet’s sync status below.';
+   if(action==='remove')msg.textContent='Tablet disconnected.';
+ }catch(e){msg.textContent=e.message}
+ finally{requesting=false}
+}
+podEl('pair').onclick=()=>podManager('pair',{id:podEl('station').value,code:podEl('code').value.trim()});
+podEl('target').onchange=showPlan;
+podEl('folder').onclick=()=>podManager('folder');
+podEl('refresh').onclick=()=>podManager('list',{},true);
+podEl('sync').onclick=()=>{
+ const files=[...podEl('list').querySelectorAll(':checked')].map(el=>el.value);
+ const target=podEl('target').value;
+ if(!confirm((files.length?'Publish '+files.length+' selected items':'Clear the playlist')+(target==='all'?' for all stations, replacing individual schedules?':' for this station?')))return;
+ podManager('sync',{target,files,short:podEl('short').value,long:podEl('long').value,seconds:Number(podEl('duration').value)},true);
+};
+setInterval(()=>{if(state.activeTab==='pod-simulator')podManager('list')},5000);
+function deskTabToRestore(tabId) {
+  const panel = typeof tabId === 'string' ? document.getElementById('view-' + tabId) : null;
+  if (tabId !== 'admin' && panel?.classList.contains('view-panel')) return tabId;
+  const lastPanel = document.getElementById('view-' + state.lastDeskTab);
+  return state.lastDeskTab !== 'admin' && lastPanel?.classList.contains('view-panel') ? state.lastDeskTab : 'register';
+}
 
-  if (!isStateLoaded) {
-    requestedTabDuringStateLoad = tabId;
-  }
+function switchTab(tabId) {
+  if (!isStateLoaded) return;
+  if (tabId === 'admin' && !checkAdminAuth()) return;
   state.activeTab = tabId;
-  if (isStateLoaded) {
-    saveState();
-  }
+  if (tabId !== 'admin') state.lastDeskTab = tabId;
+  saveState();
   document.querySelectorAll('.nav-item').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tabId);
   });
@@ -1988,13 +2352,14 @@ function switchTab(tabId) {
   });
 
   const titles = {
-    register: ['New Order / POS', 'Walk-in player session registration and cafe orders'],
-    monitor: ['Station Timers', 'Active gaming stations, live countdowns, and time controls'],
+    register: ['New order', 'Start a gaming session or ring up a café sale.'],
+    monitor: ['Station Timers', 'Consoles, pods and simulators'],
+    bookings: ['Online Bookings', 'Confirm, cancel, and check in website reservations'],
     waitlist: ['Waitlist Queue', 'Player queue management and station assignments'],
     history: ['Daily History', 'Today\'s player sessions and order activity log'],
     'tv-display': ['TV Entrance Screen & Standalone Timers', 'Live arena board for walk-in players and standalone staff timer monitor'],
     'tv-control': ['Smart TV Network Control & Diagnostics', 'Direct offline LAN control for LG webOS and Sony Bravia station screens'],
-    'pod-simulator': ['Station Pods Simulator & Fleet Diagnostics', 'Live interactive tablet preview and remote alert triggers for NEC VersaPro pods'],
+    'pod-simulator': ['Station pods', 'Tablet pairing, local media and session schedules'],
     admin: ['Admin Controls & Analytics', 'Lounge revenue, station hardware, pricing rates & security'],
   };
 
@@ -2003,8 +2368,11 @@ function switchTab(tabId) {
     document.getElementById('page-subtitle').textContent = titles[tabId][1];
   }
 
+  if (tabId === 'register') renderConsolesSelector();
+  if (tabId === 'pod-simulator') renderEnrollmentStations();
   if (tabId === 'monitor') renderStationsMonitor();
   if (tabId === 'waitlist') renderWaitlist();
+  if (tabId === 'bookings') renderBookings();
   if (tabId === 'history') renderHistory();
   if (tabId === 'admin') renderAdminView();
   if (tabId === 'tv-control') renderTvControlView();
@@ -2062,7 +2430,7 @@ setInterval(() => {
     // Only update station chips if active element is not an input to ensure butter-smooth typing
     const activeEl = document.activeElement;
     const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
-    if (!isTyping) {
+    if (!isTyping && !activeEl?.closest('#console-selector')) {
       renderConsolesSelector();
     }
   }
@@ -2126,26 +2494,17 @@ async function syncWithCloudDatabase() {
       const isLiveOnline = !data.isOffline;
       setCloudStatus(isLiveOnline);
 
-      // Consoles from cloud: live DB is the source of truth
-      if (Array.isArray(data.consoles)) {
-        state.consoles = data.consoles.map(dc => ({
-          id: dc.id,
-          name: dc.name,
-          type: dc.type,
-          rate: dc.rate,
-          games: dc.games || []
-        }));
-        saveState();
+      // An offline response may contain an older snapshot than the open register.
+      if (isLiveOnline && Array.isArray(data.consoles)) {
+        state.consoles = data.consoles.map(normalizeConsole);
+        state.catalogReady.consoles = true;
+        if (!state.consoles.some(station => station.id === state.selectedConsoleId)) state.selectedConsoleId = null;
       }
-
-      // Snacks from cloud: live DB is the source of truth
-      if (Array.isArray(data.snacks)) {
+      if (isLiveOnline && Array.isArray(data.snacks)) {
         state.snacks = data.snacks.map(s => ({ id: s.id, name: s.name, price: s.price }));
-        saveState();
+        state.catalogReady.snacks = true;
         renderSnacks();
-        if (state.activeTab === 'admin' && state.activeAdminTab === 'menu') {
-          renderAdminSnacks();
-        }
+        if (state.activeTab === 'admin' && state.activeAdminTab === 'menu') renderAdminSnacks();
       }
 
       // Active sessions from cloud: only overwrite when truly online and no pending offline mutations exist
@@ -2157,6 +2516,9 @@ async function syncWithCloudDatabase() {
             playerName: s.playerName,
             phone: s.phone,
             userId: s.userId,
+            addons:s.addons||[],tabVersion:s.tabVersion,pausedMs:s.pausedMs||0,pausedAt:s.pausedAt?Date.parse(s.pausedAt):null,
+            billingType: s.billingType,
+            controllers: s.extraControllers || 0,
             startTime: new Date(s.startTime).getTime(),
             endTime: new Date(s.endTime).getTime(),
             status: s.status,
@@ -2165,9 +2527,10 @@ async function syncWithCloudDatabase() {
           };
         });
         state.activeSessions = syncedSessions;
-        saveState();
       }
 
+      if(isLiveOnline&&Array.isArray(data.waitlist)&&!data.hasPendingOfflineQueue&&!state.offlineQueue.length)await syncSharedQueue(data.waitlist);
+      else sharingQueue=false;
       // Rates from cloud
       if (Number.isFinite(data.baseRate)) state.baseRate = data.baseRate;
       if (Number.isFinite(data.extraControllerRate)) state.ctrlRate = data.extraControllerRate;
@@ -2177,15 +2540,13 @@ async function syncWithCloudDatabase() {
         state.upcomingBookings = data.upcomingBookings;
       }
 
+      if (state.activeTab === 'bookings' && !bookingBusy && !document.getElementById('bookings-list').contains(document.activeElement)) renderBookings();
+
       // Flush offline queue if pending
       await flushOfflineQueue();
       saveState();
 
-      const activeEl = document.activeElement;
-      const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
-      if (!isTyping) {
-        renderConsolesSelector();
-      }
+      if (state.activeTab === 'register') renderConsolesSelector();
       if (state.activeTab === 'monitor') {
         renderStationsMonitor();
       }
@@ -2216,7 +2577,9 @@ function setCloudStatus(isOnline) {
 // Modal Dismissal Helpers: Escape Key & Backdrop Click
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    document.querySelectorAll('.modal-overlay.active').forEach(modal => {
+    const overlays = document.querySelectorAll('.modal-overlay.active');
+    if (!overlays.length) return;
+    overlays.forEach(modal => {
       modal.classList.remove('active');
     });
     if (state.activeTab === 'register') {
@@ -2245,7 +2608,7 @@ async function initializeReception() {
   renderStationsMonitor();
   renderWaitlist();
   renderHistory();
-  switchTab(state.activeTab);
+  switchTab(deskTabToRestore(state.activeTab));
   document.documentElement.classList.remove('app-loading');
 
   syncWithCloudDatabase();
@@ -2471,228 +2834,3 @@ async function renderTvControlView() {
 }
 
 // =========================================================
-// REMOTE VIDEO BROADCAST FOR STATION PODS (DESKTOP)
-// =========================================================
-let currentDesktopVideoTitle = 'Tekken 8 — The King of Iron Fist';
-
-function setDesktopVideoPreset(url, title) {
-  const input = document.getElementById('desktop-video-url-input');
-  if (input) input.value = url;
-  currentDesktopVideoTitle = title || 'Lounge Video';
-  showNotification(`Selected: ${title}`, 'success');
-}
-window.setDesktopVideoPreset = setDesktopVideoPreset;
-
-async function playDesktopVideoOnPod() {
-  const targetSelect = document.getElementById('desktop-video-target-station');
-  const input = document.getElementById('desktop-video-url-input');
-  const stationId = targetSelect ? targetSelect.value : 'ALL';
-  const url = input ? input.value.trim() : '';
-
-  if (!url) {
-    showNotification('Please enter a video URL', 'error');
-    return;
-  }
-
-  addTvLog('info', `[${stationId}] Broadcasting video to pod(s): "${currentDesktopVideoTitle}"...`);
-
-  try {
-    let res;
-    if (window.podMediaAPI?.playVideo) {
-      res = await window.podMediaAPI.playVideo({ stationId, url, title: currentDesktopVideoTitle, loop: true });
-    } else {
-      const resp = await fetch('/api/station-display', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'PLAY_VIDEO', stationId, url, title: currentDesktopVideoTitle, loop: true })
-      });
-      res = await resp.json();
-    }
-
-    if (res?.success) {
-      addTvLog('success', `[${stationId}] 🎬 Video broadcast started on pod(s).`);
-      showNotification(`Video started on ${stationId === 'ALL' ? 'all 5 pods' : stationId}!`, 'success');
-    } else {
-      addTvLog('error', `[${stationId}] ❌ Video broadcast failed`);
-      showNotification('Failed starting video', 'error');
-    }
-  } catch (err) {
-    addTvLog('error', `[${stationId}] Video error: ${err.message}`);
-    showNotification(err.message, 'error');
-  }
-}
-window.playDesktopVideoOnPod = playDesktopVideoOnPod;
-
-async function stopDesktopVideoOnPod() {
-  const targetSelect = document.getElementById('desktop-video-target-station');
-  const stationId = targetSelect ? targetSelect.value : 'ALL';
-
-  addTvLog('info', `[${stationId}] Stopping video broadcast...`);
-
-  try {
-    let res;
-    if (window.podMediaAPI?.stopVideo) {
-      res = await window.podMediaAPI.stopVideo({ stationId });
-    } else {
-      const resp = await fetch('/api/station-display', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'STOP_VIDEO', stationId })
-      });
-      res = await resp.json();
-    }
-
-    if (res?.success) {
-      addTvLog('success', `[${stationId}] ⏹️ Video stopped. Pod returned to countdown timer.`);
-      showNotification(`Video stopped on ${stationId === 'ALL' ? 'all pods' : stationId}`, 'success');
-    }
-  } catch (err) {
-    addTvLog('error', `[${stationId}] Error: ${err.message}`);
-  }
-}
-window.stopDesktopVideoOnPod = stopDesktopVideoOnPod;
-
-// =========================================================
-// STATION PODS SIMULATOR & TESTING DECK
-// =========================================================
-let currentSimulatorStation = 'PS5';
-let currentSimulatorMediaTitle = 'Tekken 8 — The King of Iron Fist';
-
-function updateDesktopPodFrame() {
-  const frame = document.getElementById('desktop-pod-frame');
-  const title = document.getElementById('desktop-pod-preview-title');
-  if (!frame) return;
-
-  let url;
-  if (currentSimulatorStation === 'diagnostics') {
-    url = 'http://127.0.0.1:3000/station/test';
-    if (title) title.textContent = 'Live Simulator: Tablet Hardware Diagnostics';
-  } else {
-    url = `http://127.0.0.1:3000/station/${encodeURIComponent(currentSimulatorStation)}`;
-    if (title) title.textContent = `Live Simulator: ${currentSimulatorStation}`;
-  }
-  frame.src = url;
-}
-
-document.querySelectorAll('#desktop-pod-station-selector .chip-btn').forEach((btn) => {
-  btn.onclick = () => {
-    document.querySelectorAll('#desktop-pod-station-selector .chip-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    currentSimulatorStation = btn.dataset.station;
-    updateDesktopPodFrame();
-  };
-});
-
-const reloadPodBtn = document.getElementById('desktop-reload-pod-frame');
-if (reloadPodBtn) {
-  reloadPodBtn.onclick = () => {
-    const frame = document.getElementById('desktop-pod-frame');
-    if (frame) frame.src = frame.src;
-  };
-}
-
-const popoutPodBtn = document.getElementById('desktop-popout-pod-frame');
-if (popoutPodBtn) {
-  popoutPodBtn.onclick = () => {
-    const frame = document.getElementById('desktop-pod-frame');
-    if (frame && frame.src) window.open(frame.src, '_blank');
-  };
-}
-
-async function triggerDesktopPodAction(testType) {
-  const targetSelect = document.getElementById('desktop-action-target');
-  const stationId = targetSelect ? targetSelect.value : 'ALL';
-
-  addTvLog('info', `[${stationId}] Triggering remote test: ${testType}...`);
-  try {
-    const resp = await fetch('http://127.0.0.1:3000/api/station-display', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        stationId,
-        action: 'TRIGGER_TEST',
-        testType,
-        label: testType === 'LOCATE' ? `📍 LOCATE: ${stationId}` : undefined
-      })
-    });
-    const res = await resp.json();
-    if (res?.success) {
-      addTvLog('success', `[${stationId}] ⚡ Test [${testType}] sent! Tablet & simulator will react within 2s.`);
-      showNotification(`Test [${testType}] sent to ${stationId}!`, 'success');
-    } else {
-      addTvLog('error', `[${stationId}] ❌ Failed: ${res?.error}`);
-      showNotification('Action failed', 'error');
-    }
-  } catch (err) {
-    addTvLog('error', `[${stationId}] Error: ${err.message}`);
-    showNotification(err.message, 'error');
-  }
-}
-window.triggerDesktopPodAction = triggerDesktopPodAction;
-
-function setSimulatorMedia(url, title) {
-  const input = document.getElementById('desktop-simulator-media-url');
-  if (input) input.value = url;
-  currentSimulatorMediaTitle = title;
-  showNotification(`Selected: ${title}`, 'success');
-}
-window.setSimulatorMedia = setSimulatorMedia;
-
-async function playSimulatorMedia() {
-  const targetSelect = document.getElementById('desktop-action-target');
-  const input = document.getElementById('desktop-simulator-media-url');
-  const stationId = targetSelect ? targetSelect.value : 'ALL';
-  const url = input ? input.value.trim() : '';
-
-  if (!url) {
-    showNotification('Please enter a video or photo URL', 'error');
-    return;
-  }
-
-  addTvLog('info', `[${stationId}] Broadcasting media: "${currentSimulatorMediaTitle}"...`);
-  try {
-    const resp = await fetch('http://127.0.0.1:3000/api/station-display', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'PLAY_VIDEO',
-        stationId,
-        url,
-        title: currentSimulatorMediaTitle,
-        loop: true
-      })
-    });
-    const res = await resp.json();
-    if (res?.success) {
-      addTvLog('success', `[${stationId}] 🎬 Media broadcast active.`);
-      showNotification(`Media playing on ${stationId}!`, 'success');
-    }
-  } catch (err) {
-    addTvLog('error', `[${stationId}] Error: ${err.message}`);
-  }
-}
-window.playSimulatorMedia = playSimulatorMedia;
-
-async function stopSimulatorMedia() {
-  const targetSelect = document.getElementById('desktop-action-target');
-  const stationId = targetSelect ? targetSelect.value : 'ALL';
-
-  addTvLog('info', `[${stationId}] Stopping media broadcast...`);
-  try {
-    const resp = await fetch('http://127.0.0.1:3000/api/station-display', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'STOP_VIDEO', stationId })
-    });
-    const res = await resp.json();
-    if (res?.success) {
-      addTvLog('success', `[${stationId}] ⏹️ Media stopped. Returned to timer.`);
-      showNotification(`Media stopped on ${stationId}!`, 'success');
-    }
-  } catch (err) {
-    addTvLog('error', `[${stationId}] Error: ${err.message}`);
-  }
-}
-window.stopSimulatorMedia = stopSimulatorMedia;
-
-

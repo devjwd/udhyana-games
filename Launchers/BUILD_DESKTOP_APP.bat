@@ -23,7 +23,7 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b 1
 )
 
-cd /d "%~dp0"
+cd /d "%~dp0..\"
 
 echo [1/3] Syncing latest offline stations, games, and pricing...
 node scripts/sync-offline-data.mjs
@@ -35,8 +35,8 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo.
-echo [2/3] Building latest Windows executable...
-call npm run package:exe
+echo [2/3] Building the portable Windows reception folder...
+call npm run package:folder
 if %ERRORLEVEL% NEQ 0 (
     color 0C
     echo [ERROR] Build failed!

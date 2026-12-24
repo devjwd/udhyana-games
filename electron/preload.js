@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 contextBridge.exposeInMainWorld('terminalAPI', {
   searchMembers: (query) => ipcRenderer.invoke('terminal:search-members', query),
   fetchLiveState: () => ipcRenderer.invoke('terminal:fetch-live'),
+  pods: (action,arg) => ipcRenderer.invoke('pods:manage',action,arg),
+  issuePodCode: (stationId) => ipcRenderer.invoke('terminal:issue-pod-code', stationId),
+  bookingAction: (payload) => ipcRenderer.invoke('terminal:booking-action', payload),
   checkoutOrder: (orderPayload) => ipcRenderer.invoke('terminal:checkout', orderPayload),
   sessionAction: (action, payload) => ipcRenderer.invoke('terminal:session-action', { action, payload }),
   getConfig: () => ipcRenderer.invoke('terminal:get-config'),
@@ -34,8 +37,3 @@ contextBridge.exposeInMainWorld('tvAPI', {
   controlTv: (payload) => ipcRenderer.invoke('tv:control', payload),
 });
 
-contextBridge.exposeInMainWorld('podMediaAPI', {
-  playVideo: (params) => ipcRenderer.invoke('pod:play-video', params),
-  stopVideo: (params) => ipcRenderer.invoke('pod:stop-video', params),
-  getVideos: () => ipcRenderer.invoke('pod:get-videos'),
-});

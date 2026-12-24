@@ -49,14 +49,14 @@ export default function ProductDetailsPage({ params }: { params: Promise<{ id: s
         if (!isMounted) return;
 
         if (dbData) {
-          const resolvedProduct = getShopProductById(id, dbData as unknown as ProductItem);
+          const resolvedProduct = getShopProductById(dbData as unknown as ProductItem);
           setProduct(resolvedProduct);
 
           // Find other products from DB in same or other categories
           const others = (allProducts as unknown as ProductItem[])
             .filter((p) => p.id !== id)
             .slice(0, 3)
-            .map((p) => getShopProductById(p.id, p)!);
+            .map((p) => getShopProductById(p)!);
           setRelatedProducts(others);
         } else {
           setProduct(null);

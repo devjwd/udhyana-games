@@ -32,16 +32,17 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 5v14M5 12h14" />
           </svg>
-          <span>New Order / POS</span>
+          <span>New order</span>
         </button>
         <button class="nav-item" data-tab="monitor">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="2" y="3" width="20" height="14" rx="2" />
             <path d="M8 21h8m-4-4v4" />
           </svg>
-          <span>Station Timers</span>
+          <span>Timers</span>
           <span class="nav-pill" id="active-sessions-count">0</span>
         </button>
+        <button class="nav-item" data-tab="bookings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"/></svg><span>Bookings</span></button>
         <button class="nav-item" data-tab="waitlist">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -56,14 +57,14 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
           </svg>
-          <span>Daily History</span>
+          <span>Daily history</span>
         </button>
         <button class="nav-item" data-tab="tv-display" id="nav-tv-btn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="2" y="7" width="20" height="15" rx="2" ry="2" />
             <polyline points="17 2 12 7 7 2" />
           </svg>
-          <span>TV Entrance Screen</span>
+          <span>TV display</span>
           <span class="nav-pill" style="background: rgba(193, 255, 28, 0.2); color: #c1ff1c; border: 1px solid rgba(193, 255, 28, 0.4);">LIVE</span>
         </button>
         <button class="nav-item" data-tab="tv-control" id="nav-tv-control-btn">
@@ -71,22 +72,22 @@
             <rect x="2" y="7" width="20" height="15" rx="2" ry="2" />
             <polyline points="17 2 12 7 7 2" />
           </svg>
-          <span>Smart TV Controls</span>
+          <span>TV controls</span>
         </button>
         <button class="nav-item" data-tab="pod-simulator" id="nav-pod-simulator-btn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="5" y="2" width="14" height="20" rx="3" ry="3" />
             <circle cx="12" cy="18" r="1" />
           </svg>
-          <span>Station Pods Test</span>
-          <span class="nav-pill" style="background: rgba(0, 229, 255, 0.2); color: #00e5ff; border: 1px solid rgba(0, 229, 255, 0.4);">PREVIEW</span>
+          <span>Pods</span>
+          
         </button>
         <button class="nav-item nav-admin" data-tab="admin" id="nav-admin-btn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
             <path d="M7 11V7a5 5 0 0 1 10 0v4" />
           </svg>
-          <span>Admin Controls</span>
+          <span>Admin</span>
           <span class="lock-indicator" id="admin-lock-badge">🔒</span>
         </button>
       </nav>
@@ -94,7 +95,7 @@
       <div class="sidebar-status">
         <div class="status-indicator" id="cloud-status-indicator">
           <span class="status-dot" id="cloud-status-dot"></span>
-          <span id="cloud-status-text">Cloud Synced</span>
+          <span id="cloud-status-text">Connecting…</span>
         </div>
         <div class="system-clock" id="live-clock">00:00:00</div>
       </div>
@@ -105,14 +106,14 @@
       <!-- Minimal Header -->
       <header class="workspace-header">
         <div>
-          <h1 id="page-title">New Order / POS</h1>
-          <p id="page-subtitle">Walk-in player session registration and cafe orders</p>
+          <h1 id="page-title">Reception Desk</h1>
+          <p id="page-subtitle"></p>
         </div>
         <div class="header-actions">
-          <button class="btn btn-subtle btn-sm" id="btn-open-pod-tester" style="color: #00e5ff; border-color: rgba(0, 229, 255, 0.4); font-weight: 700;">🧪 Test Pods</button>
-          <button class="btn btn-subtle btn-sm" id="btn-open-tv-popout" title="Open TV Entrance Screen in Secondary Monitor or Fullscreen" style="color: #c1ff1c; border-color: rgba(193, 255, 28, 0.4);">📺 Launch TV Window ↗</button>
-          <button class="btn btn-subtle btn-sm" id="header-shift-btn">📊 Close Shift (Z-Report)</button>
-          <span class="shift-badge">STATION DESK ACTIVE</span>
+          <button class="btn btn-subtle btn-sm" id="btn-open-pod-tester" style="color: #00e5ff; border-color: rgba(0, 229, 255, 0.4); font-weight: 700;">Manage pods</button>
+          <button class="btn btn-subtle btn-sm" id="btn-open-tv-popout" title="Open TV Entrance Screen in Secondary Monitor or Fullscreen" style="color: #c1ff1c; border-color: rgba(193, 255, 28, 0.4);">Open TV ↗</button>
+          <button class="btn btn-subtle btn-sm" id="header-shift-btn">Close shift</button>
+          
           <button class="btn btn-subtle btn-sm" id="admin-lock-btn" style="display: none;">🔒 Lock Admin</button>
         </div>
       </header>
@@ -123,13 +124,13 @@
           <!-- Column 1: Station & Player Registration -->
           <div class="panel-card flex-2">
             <div class="panel-head">
-              <h2>Player & Station Setup</h2>
+              <h2><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v4M8 21h8"/></svg>Gaming session</h2>
             </div>
 
             <form id="session-form" class="clean-form">
               <div class="input-grid">
                 <div class="form-field position-relative">
-                  <label>Gamer Tag / Player Name</label>
+                  <div class="guest-line"><label for="player-name">Player name</label><button type="button" id="walk-in">Walk-in</button></div>
                   <input type="text" id="player-name" placeholder="Search member or enter name..." required
                     autocomplete="off">
                   <div class="member-suggestions" id="member-suggestions" style="display: none;"></div>
@@ -142,7 +143,7 @@
                   </div>
                 </div>
                 <div class="form-field">
-                  <label>Phone Number (Optional)</label>
+                  <label>Phone (optional)</label>
                   <input type="tel" id="player-phone" placeholder="0300-1234567">
                 </div>
               </div>
@@ -150,21 +151,21 @@
               <!-- Game Search / Filter Station by Game -->
               <div class="form-field position-relative">
                 <div class="field-header-row">
-                  <label for="game-search-input">Search Games / Find Station</label>
+                  <label for="game-search-input">Find a game</label>
                   <div class="header-tools">
                     <button type="button" class="btn-tool-link" id="clear-game-search-btn" style="display: none;">Clear</button>
-                    <button type="button" class="btn-tool-link" id="open-games-directory-btn">🎮 Browse Games Library</button>
+                    <button type="button" class="btn-tool-link" id="open-games-directory-btn">Game library</button>
                   </div>
                 </div>
                 <div class="game-search-input-wrap">
-                  <input type="text" id="game-search-input" placeholder="Search game (e.g. Tekken 8, FC 25, Forza, GTA V, Warzone)..." autocomplete="off">
+                  <input type="text" id="game-search-input" placeholder="Search games by name" autocomplete="off">
                 </div>
                 <div class="game-suggestions-dropdown" id="game-suggestions-dropdown" style="display: none;"></div>
               </div>
 
               <div class="form-field">
                 <div class="field-header-row">
-                  <label>Select Station</label>
+                  <label>Station</label><span id="free-count"></span>
                   <span id="station-filter-badge" class="station-filter-badge" style="display: none;">Filtered</span>
                 </div>
                 <div class="stations-selector-grid" id="console-selector">
@@ -184,18 +185,20 @@
               </div>
 
               <div class="form-field">
-                <label>Extra Controllers</label>
+                <label>Extra controllers</label>
                 <div class="chip-selector">
                   <button type="button" class="ctrl-chip active" data-count="0">None</button>
-                  <button type="button" class="ctrl-chip" data-count="1">+1 Controller</button>
-                  <button type="button" class="ctrl-chip" data-count="2">+2 Controllers</button>
-                  <button type="button" class="ctrl-chip" data-count="3">+3 Controllers</button>
+                  <button type="button" class="ctrl-chip" data-count="1">+1</button>
+                  <button type="button" class="ctrl-chip" data-count="2">+2</button>
+                  <button type="button" class="ctrl-chip" data-count="3">+3</button>
                 </div>
               </div>
 
+              <p id="session-form-error" role="alert" hidden></p>
               <div class="form-actions">
-                <button type="submit" class="btn btn-primary" id="add-session-btn">Add Session to Cart</button>
-                <button type="button" class="btn btn-subtle" id="quick-waitlist-btn">Queue Waitlist</button>
+                <button type="submit" class="btn btn-primary" id="add-session-btn">Add session to cart</button>
+                <button type="button" class="btn btn-subtle" id="start-postpaid-btn">Start · pay on exit</button>
+                <button type="button" class="btn btn-subtle" id="quick-waitlist-btn">Join waitlist</button>
               </div>
             </form>
           </div>
@@ -203,8 +206,9 @@
           <!-- Column 2: Cafe Items -->
           <div class="panel-card flex-1">
             <div class="panel-head">
-              <h2>Snacks & Cafe</h2>
+              <h2><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h14v8a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 7h2a3 3 0 0 1 0 6h-2M3 22h16"/></svg>Café</h2>
             </div>
+            <input id="cafe-search" type="search" placeholder="Search café items" aria-label="Search café items" autocomplete="off">
             <div class="cafe-grid" id="snacks-grid">
               <!-- Dynamically populated -->
             </div>
@@ -213,7 +217,7 @@
           <!-- Column 3: Cart & Checkout -->
           <div class="panel-card flex-1 cart-panel">
             <div class="panel-head">
-              <h2>Current Cart</h2>
+              <h2><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6M9 12h5"/></svg>Order</h2>
               <button class="btn-link text-danger" id="clear-cart-btn">Clear</button>
             </div>
 
@@ -232,19 +236,19 @@
                 </div>
               </div>
 
-              <div class="cart-total-bar">
-                <span>Total Amount:</span>
+              <div id="order-summary" hidden></div><div class="cart-total-bar">
+                <span>Total due</span>
                 <span class="cart-total-amount" id="cart-total">PKR 0</span>
               </div>
 
-              <div class="payment-tabs">
+              <div class="payment-label">Payment method</div><div class="payment-tabs">
                 <button type="button" class="pay-tab active" data-pay="cash">Cash</button>
                 <button type="button" class="pay-tab" data-pay="card">Card</button>
                 <button type="button" class="pay-tab" data-pay="account">Account</button>
               </div>
 
               <button class="btn btn-accent btn-block" id="checkout-btn" disabled>
-                Start Session & Print Slip
+                Checkout &amp; print receipt
               </button>
             </div>
           </div>
@@ -254,17 +258,23 @@
       <!-- View 2: Station Timers / Lounge Monitor -->
       <section class="view-panel" id="view-monitor">
         <div class="monitor-topbar">
-          <div class="monitor-status-legend">
-            <span class="legend-badge legend-avail"><span class="dot"></span> Available</span>
-            <span class="legend-badge legend-active"><span class="dot"></span> Active</span>
-            <span class="legend-badge legend-warn"><span class="dot"></span> &lt;15m Remaining</span>
-            <span class="legend-badge legend-danger"><span class="dot"></span> Expired</span>
-            <span class="legend-badge legend-paused"><span class="dot"></span> Paused</span>
-          </div>
+          <div id="monitor-filters" role="group" aria-label="Filter by status"></div>
+          <input id="monitor-search" type="search" aria-label="Search stations or players" placeholder="Find station, pod, sim or player">
         </div>
-
+        <p id="monitor-empty" hidden>No matching stations</p>
         <div class="stations-dashboard-grid" id="stations-grid">
           <!-- Station Cards populated dynamically -->
+        </div>
+      </section>
+
+
+      <section class="view-panel" id="view-bookings">
+        <div class="panel-card">
+          <div class="panel-head"><h2>Online Bookings</h2></div>
+          <p>Booking changes require a live connection.</p>
+          <label for="booking-payment-method">Check-in payment</label>
+          <select id="booking-payment-method"><option value="cash">Cash</option><option value="card">Card</option></select>
+          <div id="bookings-list" aria-live="polite"></div>
         </div>
       </section>
 
@@ -641,66 +651,6 @@
             <!-- Populated dynamically by app.js -->
           </div>
 
-          <!-- Remote Video & Attract Mode Controller for Pods -->
-          <div class="tv-card" style="border-left: 4px solid #ff0055;">
-            <div class="tv-card-header">
-              <div>
-                <h3 class="tv-card-title">🎬 Station Pod Remote Video & Attract Mode</h3>
-                <p style="color: var(--text-muted); font-size: 0.8rem; margin-top: 4px;">
-                  Broadcast game trailers, promos, and video ads directly to the 5 NEC VersaPro station pods over LAN.
-                </p>
-              </div>
-              <span class="nav-pill" style="background: rgba(255, 0, 85, 0.15); color: #ff0055; border: 1px solid rgba(255, 0, 85, 0.4);">
-                ● 1080P POD BROADCAST
-              </span>
-            </div>
-
-            <!-- Presets -->
-            <div>
-              <label style="font-size: 0.68rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; display: block; margin-bottom: 8px;">
-                Preset Video Trailers:
-              </label>
-              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px;">
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setDesktopVideoPreset('https://www.youtube.com/watch?v=2hPuRQz6IlM', 'Tekken 8 — The King of Iron Fist')">
-                  🎮 Tekken 8 Trailer
-                </button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setDesktopVideoPreset('https://www.youtube.com/watch?v=FYH9n3Ov126', 'Forza Horizon 5 — Official')">
-                  🏎️ Forza Horizon 5
-                </button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setDesktopVideoPreset('https://www.youtube.com/watch?v=pBM2xyCo_Kg', 'EA Sports FC 25 — Club is Everything')">
-                  ⚽ EA Sports FC 25
-                </button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setDesktopVideoPreset('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4', 'Lounge Cafe & Energy Drinks')">
-                  🥤 Cafe & Red Bull Reel
-                </button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setDesktopVideoPreset('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4', '1080p 60FPS Video Hardware Test')">
-                  🍿 1080p Sample MP4
-                </button>
-              </div>
-            </div>
-
-            <!-- Controls -->
-            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-              <select id="desktop-video-target-station" style="background: #08090d; border: 1px solid var(--border); border-radius: 6px; color: var(--primary); font-weight: 800; font-size: 0.85rem; padding: 8px 12px; outline: none;">
-                <option value="ALL">📺 Broadcast to ALL 5 Pods</option>
-                <option value="PS5">🎮 Station 1 (PS5)</option>
-                <option value="Xbox series X">🎮 Station 2 (Xbox Series X)</option>
-                <option value="Xbox series X(2)">🎮 Station 3 (Xbox Series X 2)</option>
-                <option value="steerin wheel + ps4">🎮 Station 4 (Steering Wheel)</option>
-              </select>
-
-              <input type="text" id="desktop-video-url-input" value="https://www.youtube.com/watch?v=2hPuRQz6IlM" placeholder="Paste direct MP4 or YouTube URL..." style="flex: 1; min-width: 260px; background: #08090d; border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; color: #fff; font-size: 0.85rem; outline: none;">
-
-              <button type="button" class="btn btn-primary" onclick="playDesktopVideoOnPod()" style="background: #ff0055; border-color: #ff0055; color: #fff;">
-                ▶️ Play Video on Pod(s)
-              </button>
-
-              <button type="button" class="btn btn-subtle" onclick="stopDesktopVideoOnPod()">
-                ⏹️ Stop Video & Return
-              </button>
-            </div>
-          </div>
-
           <!-- Real-time Diagnostic Terminal -->
           <div class="tv-console-box">
             <div class="tv-console-head">
@@ -719,128 +669,30 @@
         </div>
       </section>
 
-      <!-- View: Station Pods Simulator & Fleet Testing -->
+      <!-- View: Local pod manager -->
       <section class="view-panel" id="view-pod-simulator">
-        <div class="panel-card" style="padding: 14px 20px; margin-bottom: 14px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-weight: 800; font-size: 0.85rem; color: var(--text-muted); text-transform: uppercase;">Station:</span>
-              <div class="chip-group" id="desktop-pod-station-selector">
-                <button type="button" class="chip-btn active" data-station="PS5">Station 1 (PS5)</button>
-                <button type="button" class="chip-btn" data-station="Xbox series X">Station 2 (Xbox Series X)</button>
-                <button type="button" class="chip-btn" data-station="Xbox series X(2)">Station 3 (Xbox Series X 2)</button>
-                <button type="button" class="chip-btn" data-station="steerin wheel + ps4">Station 4 (Steering Wheel)</button>
-                <button type="button" class="chip-btn" data-station="diagnostics" style="color: #00e5ff; border-color: rgba(0, 229, 255, 0.4);">🛠️ Diagnostics</button>
-              </div>
-            </div>
-            <div style="display: flex; gap: 8px;">
-              <button type="button" class="btn btn-subtle btn-sm" id="desktop-reload-pod-frame">🔄 Reload Preview</button>
-              <button type="button" class="btn btn-primary btn-sm" id="desktop-popout-pod-frame" style="background: rgba(0, 229, 255, 0.2); border-color: #00e5ff; color: #00e5ff;">↗ Pop Out Simulator</button>
-            </div>
-          </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: start;">
-          <!-- Left: Tablet Frame Simulator -->
-          <div class="panel-card" style="padding: 16px; background: #08090d; border-radius: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-              <h3 style="margin: 0; font-size: 0.95rem; color: #fff; display: flex; align-items: center; gap: 8px;">
-                <span>📱</span> <span id="desktop-pod-preview-title">Live Simulator: Station 1 (PS5)</span>
-              </h3>
-              <span class="badge-tag tag-avail" style="background: rgba(0, 229, 255, 0.15); color: #00e5ff; border-color: rgba(0, 229, 255, 0.4);">● LIVE SIMULATOR</span>
-            </div>
-
-            <!-- Realistic Bezel -->
-            <div style="background: #181a24; border: 10px solid #202433; border-radius: 20px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,0.8); display: flex; flex-direction: column; align-items: center;">
-              <div style="width: 6px; height: 6px; border-radius: 50%; background: #08090d; margin-bottom: 6px;"></div>
-              <div style="width: 100%; height: 440px; background: #000; border-radius: 10px; overflow: hidden; position: relative;">
-                <iframe id="desktop-pod-frame" src="http://127.0.0.1:3000/station/PS5" style="width: 100%; height: 100%; border: none; background: #000;"></iframe>
-              </div>
-            </div>
-            <div style="margin-top: 10px; font-size: 0.72rem; color: var(--text-muted); display: flex; justify-content: space-between;">
-              <span>Simulating 10.1" NEC VersaPro Screen</span>
-              <span style="color: #00e5ff;">Touch & click inside frame to test sleep/wake & staff call</span>
-            </div>
-          </div>
-
-          <!-- Right: Instant Action Deck -->
-          <div style="display: flex; flex-direction: column; gap: 14px;">
-            <!-- Alert Triggers -->
-            <div class="panel-card" style="padding: 16px; border-left: 4px solid #00e5ff;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                <h4 style="margin: 0; font-size: 0.95rem; color: #fff;">⚡ Hardware Alert Triggers</h4>
-                <span class="nav-pill" style="background: rgba(0, 229, 255, 0.15); color: #00e5ff; border: 1px solid rgba(0, 229, 255, 0.4);">INSTANT LAN</span>
-              </div>
-
-              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
-                <label style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700;">Target:</label>
-                <select id="desktop-action-target" style="flex: 1; background: #08090d; border: 1px solid #00e5ff; border-radius: 6px; color: #00e5ff; font-weight: 800; font-size: 0.82rem; padding: 6px 10px; outline: none;">
-                  <option value="ALL">📺 Broadcast to ALL Pods (and Simulator)</option>
-                  <option value="PS5">🎮 Station 1 (PS5)</option>
-                  <option value="Xbox series X">🎮 Station 2 (Xbox Series X)</option>
-                  <option value="Xbox series X(2)">🎮 Station 3 (Xbox Series X 2)</option>
-                  <option value="steerin wheel + ps4">🎮 Station 4 (Steering Wheel)</option>
-                </select>
-              </div>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                <button type="button" class="btn btn-subtle" onclick="triggerDesktopPodAction('LOCATE')" style="border-color: rgba(0, 229, 255, 0.4); color: #00e5ff; text-align: left; padding: 10px; display: flex; align-items: center; gap: 8px;">
-                  <span style="font-size: 1.2rem;">📍</span>
-                  <div>
-                    <div style="font-weight: 800; font-size: 0.8rem;">Locate Beacon</div>
-                    <div style="font-size: 0.65rem; color: var(--text-muted);">Flashes screen & ping</div>
-                  </div>
-                </button>
-
-                <button type="button" class="btn btn-subtle" onclick="triggerDesktopPodAction('WARNING')" style="border-color: rgba(245, 158, 11, 0.4); color: #f59e0b; text-align: left; padding: 10px; display: flex; align-items: center; gap: 8px;">
-                  <span style="font-size: 1.2rem;">🔔</span>
-                  <div>
-                    <div style="font-weight: 800; font-size: 0.8rem;">5-Min Warning</div>
-                    <div style="font-size: 0.65rem; color: var(--text-muted);">Amber flash + chime</div>
-                  </div>
-                </button>
-
-                <button type="button" class="btn btn-subtle" onclick="triggerDesktopPodAction('EXPIRED')" style="border-color: rgba(255, 0, 85, 0.4); color: #ff0055; text-align: left; padding: 10px; display: flex; align-items: center; gap: 8px;">
-                  <span style="font-size: 1.2rem;">🚨</span>
-                  <div>
-                    <div style="font-weight: 800; font-size: 0.8rem;">Time's Up Alarm</div>
-                    <div style="font-size: 0.65rem; color: var(--text-muted);">Red flash + loud buzzer</div>
-                  </div>
-                </button>
-
-                <button type="button" class="btn btn-subtle" onclick="triggerDesktopPodAction('RELOAD')" style="text-align: left; padding: 10px; display: flex; align-items: center; gap: 8px;">
-                  <span style="font-size: 1.2rem;">🔄</span>
-                  <div>
-                    <div style="font-weight: 800; font-size: 0.8rem;">Remote Reload</div>
-                    <div style="font-size: 0.65rem; color: var(--text-muted);">Refreshes kiosk browser</div>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            <!-- Media Broadcast (Video & Photo) -->
-            <div class="panel-card" style="padding: 16px; border-left: 4px solid #ff0055;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                <h4 style="margin: 0; font-size: 0.95rem; color: #fff;">🎬 Video & Photo Broadcast</h4>
-                <span class="nav-pill" style="background: rgba(255, 0, 85, 0.15); color: #ff0055; border: 1px solid rgba(255, 0, 85, 0.4);">1080P FULLSCREEN</span>
-              </div>
-
-              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setSimulatorMedia('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4', 'Tekken 8 — The King of Iron Fist')">🎬 Tekken 8</button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setSimulatorMedia('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4', 'Lounge Cafe Specials')">🎬 Red Bull Reel</button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setSimulatorMedia('http://127.0.0.1:3000/images/champs.jpg', 'Tournament Champions Announcement')">🖼️ Champions Poster</button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="setSimulatorMedia('http://127.0.0.1:3000/images/lounge_interior.png', 'VIP Gaming Arena')">🖼️ Lounge Photo</button>
-              </div>
-
-              <div style="display: flex; gap: 8px; align-items: center;">
-                <input type="text" id="desktop-simulator-media-url" placeholder="Paste direct MP4, image URL, or YouTube..." style="flex: 1; background: #08090d; border: 1px solid var(--border); border-radius: 6px; color: #fff; padding: 7px 10px; font-size: 0.8rem; outline: none;" value="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4">
-                <button type="button" class="btn btn-primary btn-sm" onclick="playSimulatorMedia()" style="background: #ff0055; border-color: #ff0055; color: #fff; font-weight: 800;">▶️ Broadcast</button>
-                <button type="button" class="btn btn-subtle btn-sm" onclick="stopSimulatorMedia()">⏹️ Stop</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
+  <div class="panel-card pod-controls">
+    <h2>Pair a tablet</h2>
+    <p>Open Start Pod on the tablet. Select its station and enter the six digits displayed.</p>
+    <div><select id="pods-station" aria-label="Station"></select>
+    <input id="pods-code" placeholder="Pairing code" maxlength="6" inputmode="numeric">
+    <button class="btn btn-primary" id="pods-pair">Pair tablet</button></div>
+  </div>
+  <div class="panel-card pod-controls">
+    <h2>Promotions</h2>
+    <div><select id="pods-target" aria-label="Playlist target"></select>
+    <button id="pods-folder" class="btn btn-subtle">Open Promotions folder</button>
+    <button id="pods-refresh" class="btn btn-subtle">Refresh files</button></div>
+    <p>MP4, WebM, JPG, PNG or WebP · Up to 512 MB each. Number filenames to set playback order.</p>
+    <div id="pods-list"></div>
+    <p>Break times in minutes from the start. Leave blank for idle playback only. The last five minutes stay clear.</p>
+    <div><label>30 minutes <input id="pods-short" value="10, 20"></label>
+    <label>1 hour <input id="pods-long" value="15, 30, 45"></label>
+    <label>Seconds per break <input id="pods-duration" type="number" min="3" max="30" value="10"></label>
+    <button id="pods-sync" class="btn btn-primary">Sync to pods</button></div>
+  </div>
+  <div class="panel-card pod-controls"><h2>Tablets</h2><p role="status" id="pods-msg"></p><div id="pods-fleet"></div></div>
+</section>
     </main>
   </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { syncManager, SyncStatus } from '@/lib/local-db/sync-manager';
 
 export default function SyncStatusBadge() {

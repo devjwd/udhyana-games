@@ -2,15 +2,13 @@ import fs from 'fs';
 import path from 'path';
 
 const root = process.cwd();
-const src = path.join(root, 'dist-electron', 'Udhyana Games Reception 0.1.0.exe');
-const dest = path.join(root, 'Udhyana Reception.exe');
 const appFolderSource = path.join(root, 'dist-electron', 'win-unpacked');
 const appFolderDestination = path.join(root, 'Udhyana Reception Folder');
 
 function copyApplicationDirectory(source, destination) {
   fs.mkdirSync(destination, { recursive: true });
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
-    if (entry.name === 'ReceptionData') continue;
+    if (entry.name === 'ReceptionData' || entry.name === 'default_app.asar') continue;
     const sourcePath = path.join(source, entry.name);
     const destinationPath = path.join(destination, entry.name);
     if (entry.isDirectory()) {
@@ -23,20 +21,8 @@ function copyApplicationDirectory(source, destination) {
   }
 }
 
-if (!fs.existsSync(src)) {
-  console.error(`❌ Built executable not found: ${src}`);
-  process.exit(1);
-}
-if (!fs.existsSync(appFolderSource)) {
+if (!fs.existsSync(path.join(appFolderSource, 'Udhyana Games Reception.exe'))) {
   console.error(`❌ Built reception folder not found: ${appFolderSource}`);
-  process.exit(1);
-}
-
-fs.copyFileSync(src, dest);
-const srcStats = fs.statSync(src);
-const destStats = fs.statSync(dest);
-if (srcStats.size <= 0 || destStats.size !== srcStats.size) {
-  console.error('❌ Executable copy verification failed.');
   process.exit(1);
 }
 
@@ -48,6 +34,5 @@ fs.writeFileSync(
   'utf8'
 );
 
-console.log('✅ Updated: Udhyana Reception.exe in website root folder');
 console.log(`✅ Copy this entire folder to the reception PC: ${appFolderDestination}`);
 

@@ -1,4 +1,3 @@
-import React from 'react';
 import StationMonitorClient from '../StationMonitorClient';
 
 export const metadata = {

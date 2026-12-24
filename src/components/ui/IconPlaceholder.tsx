@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import GamingIcon, { GamingIconType } from './GamingIcon';
 import styles from './IconPlaceholder.module.css';
 

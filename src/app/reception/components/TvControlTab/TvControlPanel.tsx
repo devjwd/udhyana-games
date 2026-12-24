@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import styles from './TvControlPanel.module.css';
 import { StationTvConfig } from '@/lib/tvController';

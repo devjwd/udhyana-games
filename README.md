@@ -4,6 +4,13 @@ Udhyana Games is an end-to-end gaming lounge operating system that unifies a cus
 
 ---
 
+## Local apps
+
+- Windows reception — open Udhyana Reception Folder/Start Reception.cmd. Keep ReceptionData beside the app.
+- Android staff — install Android Staff/Udhyana-Staff.apk. The separate android/ directory contains the Capacitor project.
+- Station setup — copy UDHYANA_STATION_POD/ to the station device.
+- Development and builds — use Launchers/ from this checkout.
+
 ## 🏗️ System Architecture
 
 ```
@@ -46,11 +53,11 @@ Udhyana Games is an end-to-end gaming lounge operating system that unifies a cus
 | **`local_database/`** | Development fixtures and example JSON formats. Reception data lives in the copyable app folder's `ReceptionData/` directory. |
 | **`scripts/`** | Maintenance and CLI utilities: database inspection/testing, icon generation, seeding, and Android build helpers. |
 | **`UDHYANA_STATION_POD/`** | Canonical station-pod setup package. Copy this folder to a USB drive for each tablet. |
-| **`build/`** | Windows installer icon (`icon.ico`) and its generated PNG source. |
+| **`build/`** | Windows installer icon (`icon.ico`). |
 | **`reception-config.json`**| Configuration file for the Reception Desktop app specifying target URLs and local endpoints. |
-| **`1_START_LOUNGE_SERVER.bat`** | Detects the LAN IP, prepares the pod package, and starts the lounge server. |
-| **`LAUNCH_RECEPTION.bat`** | Opens the Electron reception app in development. |
-| **`BUILD_DESKTOP_APP.bat`** | Builds `Udhyana Reception Folder/`, ready to copy to the reception PC. |
+| **`Launchers/1_START_LOUNGE_SERVER.bat`** | Detects the LAN IP, prepares the pod package, and starts the lounge server. |
+| **`Launchers/LAUNCH_RECEPTION.bat`** | Opens the Electron reception app in development. |
+| **`Launchers/BUILD_DESKTOP_APP.bat`** | Builds `Udhyana Reception Folder/`, ready to copy to the reception PC. |
 
 ---
 
@@ -88,9 +95,9 @@ npm run db:inspect    # Verify database counts and connection
 | **Reception POS (Web)** | Visit `http://localhost:3000/reception` | Requires RECEPTION or ADMIN role |
 | **Station TV Dashboard**| Visit `http://localhost:3000/stations` | Live full-screen lounge overview |
 | **Reception Desktop App** | `npm run desktop:dev` | Opens native Electron POS window |
-| **Start Lounge** | Double-click `1_START_LOUNGE_SERVER.bat` | Starts the LAN server and prepares `UDHYANA_STATION_POD/` |
-| **Launch Reception** | Double-click `LAUNCH_RECEPTION.bat` | Opens the Electron development app |
-| **Build reception folder** | Double-click `BUILD_DESKTOP_APP.bat` | Creates `Udhyana Reception Folder/`, ready to copy to the reception PC |
+| **Start Lounge** | Double-click `Launchers/1_START_LOUNGE_SERVER.bat` | Starts the LAN server and prepares `UDHYANA_STATION_POD/` |
+| **Launch Reception** | Double-click `Launchers/LAUNCH_RECEPTION.bat` | Opens the Electron development app |
+| **Build reception folder** | Double-click `Launchers/BUILD_DESKTOP_APP.bat` | Creates `Udhyana Reception Folder/`, ready to copy to the reception PC |
 
 ---
 
@@ -102,7 +109,7 @@ Udhyana Games is engineered to be **resilient against internet drops**:
 2. **Offline Mode**: The standalone Electron Reception app continues using its local catalog, sessions, bookings, member cache, register history, and durable pending-mutation queue. In the copyable desktop folder, these are stored together in `ReceptionData/reception-data.json`. The web Reception page uses IndexedDB separately.
 3. **Auto-Recovery**: When configured cloud connectivity returns, the desktop app retries pending mutations and refreshes its cached data.
 
-Run `BUILD_DESKTOP_APP.bat`, then copy the entire `Udhyana Reception Folder` to the reception PC and launch `Udhyana Games Reception.exe` inside it. Keep the `ReceptionData` folder beside the executable when moving or backing up the app; it contains the local database, configuration, terminal secret, and TV pairing keys. Existing AppData records are migrated to this folder on first launch. Choose a writable location on the reception PC (not `Program Files`).
+Run `Launchers/BUILD_DESKTOP_APP.bat`, then copy the entire `Udhyana Reception Folder` to the reception PC and launch `Udhyana Games Reception.exe` inside it. Keep the `ReceptionData` folder beside the executable when moving or backing up the app; it contains the local database, configuration, terminal secret, and TV pairing keys. Existing AppData records are migrated to this folder on first launch. Choose a writable location on the reception PC (not `Program Files`).
 
 ---
 

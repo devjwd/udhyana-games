@@ -7,6 +7,12 @@ app.disableHardwareAcceleration();
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { pathToFileURL } = require('node:url');
+
+const receptionPage = path.join(__dirname, 'app', 'index.html');
+const tvPage = path.join(__dirname, 'app', 'tv.html');
+const receptionPageUrl = pathToFileURL(receptionPage).href;
+const tvPageUrl = pathToFileURL(tvPage).href;
 
 function generateId(prefix) {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
@@ -35,7 +41,18 @@ if (!gotTheLock) {
 }
 
 let mainWindow = null;
-let currentTargetUrl = '';
+function handleReceptionIpc(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    const frame = event.senderFrame;
+    if (frame && frame === event.sender.mainFrame) {
+      const fromReception = event.sender === mainWindow?.webContents && frame.url === receptionPageUrl;
+      const fromTv = event.sender === tvWindow?.webContents && frame.url === tvPageUrl &&
+        channel === 'terminal:load-app-state';
+      if (fromReception || fromTv) return handler(event, ...args);
+    }
+    throw new Error('This window cannot perform the requested reception operation.');
+  });
+}
 
 function loadConfig() {
   const candidatePaths = [
@@ -64,9 +81,6 @@ function loadConfig() {
 
 function createWindow() {
   const iconPath = path.join(__dirname, 'app', 'icon.png');
-  const config = loadConfig();
-  const htmlPath = path.join(__dirname, 'app', 'index.html');
-
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -86,25 +100,13 @@ function createWindow() {
     show: false,
   });
 
-  // Offline-First: Load dedicated standalone Reception POS Terminal directly
-  if (config.loadRemoteUrl && config.serverUrl) {
-    currentTargetUrl = config.serverUrl;
-    mainWindow.loadURL(currentTargetUrl);
-  } else {
-    mainWindow.loadFile(htmlPath);
-  }
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault());
+  mainWindow.webContents.on('will-redirect', event => event.preventDefault());
+  mainWindow.loadFile(receptionPage);
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
     mainWindow.focus();
-  });
-
-  // If remote server connection fails, seamlessly fall back to local offline terminal
-  mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
-    if (validatedURL && validatedURL.startsWith('http')) {
-      console.warn(`[Electron] Remote server unreachable (${errorCode}: ${errorDescription}). Switching to offline-first terminal.`);
-      mainWindow.loadFile(htmlPath);
-    }
   });
 
   // Block opening external popups
@@ -129,14 +131,15 @@ function createWindow() {
 
 // Focus existing window if second instance is launched
 app.on('second-instance', () => {
-  if (mainWindow) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
   }
 });
 
 // Get installed system printers
-ipcMain.handle('get-printers', async () => {
+handleReceptionIpc('get-printers', async () => {
   if (!mainWindow) return [];
   try {
     return await mainWindow.webContents.getPrintersAsync();
@@ -147,7 +150,7 @@ ipcMain.handle('get-printers', async () => {
 });
 
 // Thermal receipt printing handler via IPC (with silent direct printing support)
-ipcMain.handle('print-receipt', async (event, options) => {
+handleReceptionIpc('print-receipt', async (event, options) => {
   if (!mainWindow) return false;
   return new Promise((resolve) => {
     mainWindow.webContents.print(
@@ -172,12 +175,11 @@ ipcMain.handle('print-receipt', async (event, options) => {
 });
 
 let tvWindow = null;
-ipcMain.handle('open-tv-screen', async () => {
+handleReceptionIpc('open-tv-screen', async () => {
   if (tvWindow && !tvWindow.isDestroyed()) {
     tvWindow.focus();
     return true;
   }
-  const tvHtmlPath = path.join(__dirname, 'app', 'tv.html');
 
   tvWindow = new BrowserWindow({
     width: 1920,
@@ -196,7 +198,9 @@ ipcMain.handle('open-tv-screen', async () => {
     },
   });
 
-  tvWindow.loadFile(tvHtmlPath);
+  tvWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  tvWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  tvWindow.loadFile(tvPage);
   tvWindow.on('closed', () => {
     tvWindow = null;
   });
@@ -207,6 +211,8 @@ ipcMain.handle('open-tv-screen', async () => {
 async function callTerminalApi(endpoint, options = {}) {
   const config = loadConfig();
   const baseUrl = config.apiBaseUrl || 'http://localhost:3000';
+  const production = baseUrl === 'https://udhyana.com';
+  if (production && config.productionEnabled !== true) throw new Error('Production sync pending domain verification');
   const secretPath = path.join(app.getPath('userData'), 'terminal-secret.txt');
   let secret = '';
   try {
@@ -216,12 +222,14 @@ async function callTerminalApi(endpoint, options = {}) {
   } catch (err) {
     console.warn('[Terminal] Failed to read terminal secret:', err.message);
   }
+  if (production && !secret) throw new Error('Reception terminal secret is missing');
   const url = `${baseUrl}${endpoint}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(url, {
       ...options,
+      redirect: 'error',
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
@@ -232,7 +240,9 @@ async function callTerminalApi(endpoint, options = {}) {
 
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.error || `HTTP ${res.status}: ${res.statusText}`);
+      const error = new Error(errorData.error || `HTTP ${res.status}: ${res.statusText}`);
+      error.status = res.status;
+      throw error;
     }
 
     return await res.json();
@@ -246,6 +256,7 @@ function getDirectDbPool() {
   if (pgPool) return pgPool;
   try {
     const config = loadConfig();
+    if (config.apiBaseUrl === 'https://udhyana.com') return null;
     const dbUrl = process.env.DIRECT_URL || process.env.DATABASE_URL || config.directDbUrl;
     if (!dbUrl) {
       return null;
@@ -421,6 +432,8 @@ function appendToOfflineQueue(action) {
       ...action,
       timestamp: new Date().toISOString()
     };
+    const existing = queue.find(item => item.id === mutationId);
+    if (existing) return existing;
     queue.push(queuedItem);
     if (!setReceptionSection('offlineQueue', queue)) {
       throw new Error('Queue write failed.');
@@ -459,7 +472,16 @@ async function awardDirectDbLoyaltyPoints(client, { userId, amount, sessionCount
   return uRes.rows[0] || null;
 }
 
-async function flushOfflineQueueIfOnline() {
+let offlineQueueFlush;
+
+function flushOfflineQueueIfOnline() {
+  if (!offlineQueueFlush) {
+    offlineQueueFlush = flushOfflineQueue().finally(() => { offlineQueueFlush = undefined; });
+  }
+  return offlineQueueFlush;
+}
+
+async function flushOfflineQueue() {
   try {
     const pool = getDirectDbPool();
     const queue = getReceptionSection('offlineQueue', []);
@@ -485,6 +507,10 @@ async function flushOfflineQueueIfOnline() {
         if (apiAction) {
           try {
             const payloadToSend = { ...(item.payload || {}) };
+            if (apiAction === 'CHECKOUT' && item.payload?.occurredAt) payloadToSend.queuedOffline = true;
+            if (['CHECKOUT', 'START_POSTPAID', 'SETTLE_POSTPAID'].includes(apiAction)) {
+              payloadToSend.occurredAt ||= item.timestamp;
+            }
             if (apiAction === 'EXTEND' && !payloadToSend.addedSeconds && payloadToSend.additionalSeconds) {
               payloadToSend.addedSeconds = payloadToSend.additionalSeconds;
             }
@@ -499,7 +525,7 @@ async function flushOfflineQueueIfOnline() {
             if (apiResult?.success) continue;
             throw new Error(apiResult?.error || `Terminal API rejected ${apiAction}.`);
           } catch (apiError) {
-            if (!pool) throw apiError;
+            if (!pool || apiError.status < 500 || apiAction === 'START_POSTPAID' || (apiAction === 'SETTLE_POSTPAID' && item.payload?.sessionRef)) throw apiError;
             console.warn(`[Auto-Sync] API sync failed for ${item.id}; trying direct database:`, apiError.message);
           }
         }
@@ -571,7 +597,9 @@ async function flushOfflineQueueIfOnline() {
           );
         } else if (item.type === 'session_action') {
           const { action, consoleId, remainingSeconds } = item.payload || {};
-          if (action === 'PAUSE') {
+          if (action === 'START_POSTPAID' || (action === 'SETTLE_POSTPAID' && payload.sessionRef)) throw apiErr;
+
+      if (action === 'PAUSE') {
             await pool.query(
               'UPDATE "GameSession" SET status = $1, "pausedRemainingSeconds" = $2 WHERE "consoleId" = $3 AND status = $4',
               ['PAUSED', Number(remainingSeconds) || 60, consoleId, 'ACTIVE']
@@ -719,15 +747,15 @@ async function flushOfflineQueueIfOnline() {
 }
 
 // IPC Handlers for Local Database
-ipcMain.handle('terminal:get-local-db-path', () => LOCAL_DB_DIR);
+handleReceptionIpc('terminal:get-local-db-path', () => LOCAL_DB_DIR);
 
-ipcMain.handle('terminal:load-local-state', () => {
+handleReceptionIpc('terminal:load-local-state', () => {
   const terminalState = readLocalTerminalState() || {};
   const mirror = getReceptionSection('localMirror', {}) || {};
   return {
     ...terminalState,
-    consoles: terminalState.consoles?.length ? terminalState.consoles : mirror.consoles || [],
-    snacks: terminalState.snacks?.length ? terminalState.snacks : mirror.snacks || [],
+    consoles: Array.isArray(terminalState.consoles) && (terminalState.success === true || terminalState.consoles.length) ? terminalState.consoles : mirror.consoles || [],
+    snacks: Array.isArray(terminalState.snacks) && (terminalState.success === true || terminalState.snacks.length) ? terminalState.snacks : mirror.snacks || [],
     members: mirror.members || mirror.customers || mirror.users || [],
     baseRate: terminalState.baseRate || terminalState.pricing?.baseRate || mirror.pricing?.baseHourlyRate,
     extraControllerRate: terminalState.extraControllerRate ||
@@ -736,26 +764,27 @@ ipcMain.handle('terminal:load-local-state', () => {
   };
 });
 
-ipcMain.handle('terminal:save-local-state', (event, data) => {
+handleReceptionIpc('terminal:save-local-state', (event, data) => {
   return writeLocalTerminalState(data);
 });
 
-ipcMain.handle('terminal:load-app-state', () => {
+handleReceptionIpc('terminal:load-app-state', () => {
   return getReceptionSection('appState', null);
 });
 
-ipcMain.handle('terminal:save-app-state', (event, appState) => {
+handleReceptionIpc('terminal:save-app-state', (event, appState) => {
   if (!appState || typeof appState !== 'object' || Array.isArray(appState)) {
     throw new Error('Invalid reception app state.');
   }
   const saved = setReceptionSection('appState', appState);
+  if(saved)podSnapshot=appState;
   if (saved && tvWindow && !tvWindow.isDestroyed()) {
     tvWindow.webContents.send('tv:state-updated', appState);
   }
   return saved;
 });
 
-ipcMain.handle('terminal:get-config', async () => {
+handleReceptionIpc('terminal:get-config', async () => {
   const config = loadConfig();
   return {
     apiBaseUrl: config.apiBaseUrl || 'http://localhost:3000',
@@ -764,11 +793,12 @@ ipcMain.handle('terminal:get-config', async () => {
   };
 });
 
-ipcMain.handle('terminal:search-members', async (event, query) => {
+handleReceptionIpc('terminal:search-members', async (event, query) => {
   // 1. Try local or remote API
   try {
     return await callTerminalApi(`/api/terminal?action=members&q=${encodeURIComponent(query || '')}`);
   } catch (apiErr) {
+    if (apiErr.status && apiErr.status < 500) return { success: false, error: apiErr.message };
     // 2. Direct Supabase DB Fallback
     try {
       const pool = getDirectDbPool();
@@ -789,7 +819,7 @@ ipcMain.handle('terminal:search-members', async (event, query) => {
   }
 });
 
-ipcMain.handle('terminal:fetch-live', async () => {
+handleReceptionIpc('terminal:fetch-live', async () => {
   // Check if we should flush offline queue first
   await flushOfflineQueueIfOnline();
 
@@ -878,12 +908,13 @@ ipcMain.handle('terminal:fetch-live', async () => {
   }
 });
 
-ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
-  // 1. Try API first
+handleReceptionIpc('terminal:checkout', async (event, orderPayload) => {
+  if (!orderPayload?.mutationId) return { success: false, error: 'Missing sale reference.' };
+  // Prefer the authorized terminal API for online sales.
   try {
     return await callTerminalApi('/api/terminal', {
       method: 'POST',
-      body: JSON.stringify({ action: 'CHECKOUT', ...orderPayload }),
+      body: JSON.stringify({ ...orderPayload, action: 'CHECKOUT' }),
     });
   } catch (apiErr) {
     // 2. Direct Supabase DB Fallback
@@ -976,17 +1007,31 @@ ipcMain.handle('terminal:checkout', async (event, orderPayload) => {
     } catch {
       console.warn('[DB Checkout Offline] Appending to the local reception queue...');
       const orderId = 'off_ord_' + Date.now();
-      appendToOfflineQueue({
+      const queued = appendToOfflineQueue({
         type: 'CHECKOUT',
         mutationId: orderPayload.mutationId || orderId,
         payload: orderPayload
       });
-      return { success: true, isOffline: true, queuedInLocalDb: true, orderId, totalAmount: orderPayload.totalAmount };
+      if (!queued) return { success: false, error: 'Could not save the sale to ReceptionData. Check disk access before retrying.' };
+      return { success: true, isOffline: true, queuedInLocalDb: true, orderId: queued.id, totalAmount: orderPayload.totalAmount };
     }
   }
 });
 
-ipcMain.handle('terminal:session-action', async (event, { action, payload }) => {
+handleReceptionIpc('terminal:issue-pod-code', (_event, stationId) => callTerminalApi('/api/pod-enrollment', {
+  method: 'POST',
+  body: JSON.stringify({ action: 'issue', stationId }),
+}));
+
+handleReceptionIpc('terminal:booking-action', (_event, payload) => callTerminalApi('/api/terminal', {
+  method: 'POST',
+  body: JSON.stringify({ ...payload, action: 'BOOKING' }),
+}));
+
+handleReceptionIpc('terminal:session-action', async (event, { action, payload }) => {
+  if (['WAITLIST_ADD','WAITLIST_CANCEL','WAITLIST_START','TAB_ITEMS','TAB_SETTLE'].includes(action)) {
+    return callTerminalApi('/api/terminal',{method:'POST',body:JSON.stringify({...payload,action})});
+  }
   // 1. Try API first
   try {
     return await callTerminalApi('/api/terminal', {
@@ -994,6 +1039,7 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
       body: JSON.stringify({ action, ...payload }),
     });
   } catch (apiErr) {
+    if (apiErr.status && apiErr.status < 500) return { success: false, error: apiErr.message };
     try {
       const pool = getDirectDbPool();
       if (!pool) throw apiErr;
@@ -1145,7 +1191,7 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
       return { success: true };
     } catch {
       console.warn('[Session Action Offline] Queued in the local reception data file.');
-      appendToOfflineQueue({
+      const queued = appendToOfflineQueue({
         type: action === 'END' ? 'session_end' : action === 'EXTEND' ? 'add_time' : action === 'SETTLE_POSTPAID' ? 'settle_postpaid' : 'session_action',
         mutationId: payload.mutationId,
         payload: action === 'END'
@@ -1156,7 +1202,9 @@ ipcMain.handle('terminal:session-action', async (event, { action, payload }) => 
               ? payload
               : { ...payload, action }
       });
-      return { success: true, isOffline: true, queuedInLocalDb: true };
+      return queued
+        ? { success: true, isOffline: true, queuedInLocalDb: true }
+        : { success: false, error: 'Could not save the operation to ReceptionData.' };
     }
   }
 });
@@ -1249,11 +1297,11 @@ function sendLocalLgCommand(ip, uri, payload = {}, timeoutMs = 7000) {
   });
 }
 
-ipcMain.handle('tv:get-configs', () => {
+handleReceptionIpc('tv:get-configs', () => {
   return getLocalTvConfigs();
 });
 
-ipcMain.handle('tv:save-configs', (event, newConfigs) => {
+handleReceptionIpc('tv:save-configs', (event, newConfigs) => {
   try {
     setReceptionSection('tvConfigs', newConfigs);
     return { success: true, configs: newConfigs };
@@ -1262,7 +1310,7 @@ ipcMain.handle('tv:save-configs', (event, newConfigs) => {
   }
 });
 
-ipcMain.handle('tv:save-station', (event, { stationId, ip, mac, tvBrand, hdmiInput, psk }) => {
+handleReceptionIpc('tv:save-station', (event, { stationId, ip, mac, tvBrand, hdmiInput, psk }) => {
   try {
     const configs = getLocalTvConfigs();
     let matched = false;
@@ -1299,7 +1347,7 @@ ipcMain.handle('tv:save-station', (event, { stationId, ip, mac, tvBrand, hdmiInp
   }
 });
 
-ipcMain.handle('tv:control', async (event, { stationId, action, message, hdmiPort }) => {
+handleReceptionIpc('tv:control', async (event, { stationId, action, message, hdmiPort }) => {
   const configs = getLocalTvConfigs();
   const tv = configs.find(
     (c) =>
@@ -1359,54 +1407,29 @@ ipcMain.handle('tv:control', async (event, { stationId, action, message, hdmiPor
 });
 
 // =========================================================
-// STATION POD REMOTE VIDEO BROADCAST ENGINE (OFFLINE)
-// =========================================================
-function getLocalVideoState() {
-  ensureLocalDbFiles();
-  try {
-    return getReceptionSection('remoteVideoState', {});
-  } catch (err) {
-    console.warn('[Video Engine] Error reading remote_video_state.json:', err.message);
-  }
-  return {};
+// The portable LAN service uses its own credentials, never the cloud terminal secret.
+let podService;
+let podSnapshot;
+function startPodService(){
+  if(!IS_PORTABLE_FOLDER)return;
+  const cert=path.join(RECEPTION_USER_DATA_DIR,'Pods','server.crt');
+  if(!fs.existsSync(cert))return;
+  podSnapshot=getReceptionSection('appState',null);
+  podService=require('./pod-host').start(PORTABLE_FOLDER_DIR,()=>podSnapshot)
+    .catch(error=>({error:error.message}));
 }
-
-function saveLocalVideoState(state) {
-  return setReceptionSection('remoteVideoState', state);
-}
-
-ipcMain.handle('pod:play-video', (event, { stationId, url, title, loop }) => {
-  const state = getLocalVideoState();
-  const cmd = {
-    url,
-    title: title || 'Lounge Video Broadcast',
-    loop: loop !== false,
-    timestamp: Date.now()
-  };
-  state[stationId] = cmd;
-  saveLocalVideoState(state);
-  return { success: true, message: `Video broadcast queued for ${stationId}`, command: cmd };
-});
-
-ipcMain.handle('pod:stop-video', (event, { stationId }) => {
-  const state = getLocalVideoState();
-  if (stationId === 'ALL') {
-    saveLocalVideoState({});
-  } else {
-    delete state[stationId];
-    saveLocalVideoState(state);
-  }
-  return { success: true, message: `Video stopped for ${stationId}` };
-});
-
-ipcMain.handle('pod:get-videos', () => {
-  return getLocalVideoState();
+handleReceptionIpc('pods:manage',async (_event, action, arg)=>{
+  const service=await podService;
+  if(!service||service.error)throw Error(service?.error||'Use the portable Reception folder with its pod certificate.');
+  if(action==='folder')await require('electron').shell.openPath(path.join(PORTABLE_FOLDER_DIR,'Promotions'));
+  return service.manage(action,arg);
 });
 
 // App Lifecycle
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   ensureLocalDbFiles();
+  startPodService();
   createWindow();
 
   // Periodically check and flush offline queue every 30 seconds

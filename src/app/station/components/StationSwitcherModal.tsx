@@ -1,4 +1,3 @@
-import React from 'react';
 import styles from '../station.module.css';
 import { StationSummary } from '../types/station';
 import { stationSounds } from '../utils/stationSounds';

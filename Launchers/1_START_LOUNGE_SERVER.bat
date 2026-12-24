@@ -34,8 +34,8 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-if not exist "%~dp0package.json" (
-    echo [ERROR] package.json not found beside this launcher.
+if not exist "%~dp0..\package.json" (
+    echo [ERROR] package.json not found in the project root.
     pause
     exit /b 1
 )
@@ -68,7 +68,7 @@ echo.
 
 :: 3. Create and Sync the Dedicated Pod Folder
 echo [3/4] Preparing Dedicated Pod Folder: UDHYANA_STATION_POD...
-set POD_DIR=%~dp0UDHYANA_STATION_POD
+set POD_DIR=%~dp0..\UDHYANA_STATION_POD
 if not exist "%POD_DIR%" mkdir "%POD_DIR%"
 
 :: Save server IP into config file so pod script can read it with ZERO typing
@@ -110,6 +110,6 @@ echo.
 echo Starting Udhyana Games Server on http://%SERVER_IP%:3000 ...
 echo.
 pause
-cd /d "%~dp0"
+cd /d "%~dp0..\"
 set HOST=0.0.0.0
 npm run dev

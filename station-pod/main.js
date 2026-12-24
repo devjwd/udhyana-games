@@ -1,0 +1,20 @@
+const {app,BrowserWindow,powerSaveBlocker,Menu}=require('electron');
+const path=require('node:path'),fs=require('node:fs');
+const root=path.dirname(process.execPath);
+const data=path.join(root,'Data');
+fs.mkdirSync(data,{recursive:true});
+app.setPath('userData',data);
+if(!app.requestSingleInstanceLock())app.quit();
+else app.whenReady().then(()=>{
+ Menu.setApplicationMenu(null);
+ powerSaveBlocker.start('prevent-display-sleep');
+ const w=new BrowserWindow({fullscreen:true,backgroundColor:'#090d12',webPreferences:{preload:path.join(__dirname,'preload.js'),sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+ w.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+ w.webContents.on('will-navigate',e=>e.preventDefault());
+ let last;
+ w.webContents.on('did-finish-load',()=>{if(last)w.webContents.send('snapshot',last)});
+ w.webContents.on('render-process-gone',()=>{if(!w.isDestroyed())w.reload()});
+ w.loadFile(path.join(__dirname,'index.html'));
+ const stop=require('./client').connect(root,s=>{last=s;if(!w.isDestroyed())w.webContents.send('snapshot',s)});
+ w.on('closed',()=>{stop();app.quit()});
+});

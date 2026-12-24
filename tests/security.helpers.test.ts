@@ -53,8 +53,8 @@ describe('security baseline', () => {
   it('restores the last valid desktop reception tab after a renderer reload', () => {
     const app = fs.readFileSync(path.join(process.cwd(), 'electron/app/app.js'), 'utf8');
     expect(app).toContain('activeTab: state.activeTab');
-    expect(app).toContain('validTabs.includes(state.activeTab)');
-    expect(app).toContain('switchTab(state.activeTab)');
+    expect(app).toContain('lastDeskTab: state.lastDeskTab');
+    expect(app).toContain('switchTab(deskTabToRestore(state.activeTab))');
   });
 
   it('does not package live local database files into the reception executable', () => {
@@ -81,8 +81,8 @@ describe('security baseline', () => {
   });
 
   it('launcher scripts verify required Node and Electron runtimes', () => {
-    const server = fs.readFileSync(path.join(process.cwd(), '1_START_LOUNGE_SERVER.bat'), 'utf8');
-    const reception = fs.readFileSync(path.join(process.cwd(), 'LAUNCH_RECEPTION.bat'), 'utf8');
+    const server = fs.readFileSync(path.join(process.cwd(), 'Launchers', '1_START_LOUNGE_SERVER.bat'), 'utf8');
+    const reception = fs.readFileSync(path.join(process.cwd(), 'Launchers', 'LAUNCH_RECEPTION.bat'), 'utf8');
     expect(server).toContain('where node');
     expect(server).toContain('UDHYANA_STATION_POD');
     expect(reception).toContain('node_modules\\electron\\dist\\electron.exe');

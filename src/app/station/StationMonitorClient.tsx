@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import styles from './station.module.css';
 import { stationSounds } from './utils/stationSounds';
 import { STATION_CONFIG } from './config/stationConfig';

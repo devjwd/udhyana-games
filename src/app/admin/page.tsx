@@ -12,13 +12,13 @@ import {
   getAllMasterGames, createMasterGame, updateMasterGame, deleteMasterGame,
   getBaseHourlyRate, setBaseHourlyRate,
   getExtraControllerRate, setExtraControllerRate,
-  getLoyaltyRates, setLoyaltyRates, adjustUserLoyaltyPoints, adminAdjustUserPoints,
+  getLoyaltyRates, setLoyaltyRates, adminAdjustUserPoints,
   getProducts, addProduct, updateProduct, deleteProduct,
   getAnalyticsData,
-  searchUsers, promoteUserToStaff, getAllUsersWithRoles, updateUserRole,
+  getAllUsersWithRoles, updateUserRole,
   adminResetUserPassword, adminCreateUser, deleteUserAccount,
   getAllCustomersWithStats, getCustomerFullDossier, updateCustomerProfile,
-  addRetroactiveSession, adjustUserStats, addRetroactiveOrder,
+  addRetroactiveSession, adjustUserStats,
   getHeroTrending, setHeroTrending, getHeroGallery, setHeroGallery, updateHeroGalleryImage,
   type HeroTrendingSlide, type HeroGalleryImage
 } from '@/backend/actions';
@@ -750,7 +750,7 @@ export default function BackendAdmin() {
     e.preventDefault();
     if (!quickEditCustomer) return;
     try {
-      const updated = await updateCustomerProfile(quickEditCustomer.id, quickEditForm);
+      await updateCustomerProfile(quickEditCustomer.id, quickEditForm);
       setCustomers(prev => prev.map(c => c.id === quickEditCustomer.id ? { ...c, ...quickEditForm } : c));
       setAllUsers(prev => prev.map(u => u.id === quickEditCustomer.id ? { ...u, ...quickEditForm } : u));
       if (selectedCustomerDossier?.id === quickEditCustomer.id) {
@@ -861,20 +861,6 @@ export default function BackendAdmin() {
       alert(err.message || 'Failed to update points.');
     } finally {
       setIsSubmittingAdjustPoints(false);
-    }
-  };
-
-  const handleAdjustPointsDelta = async (userId: string, delta: number) => {
-    try {
-      const updated = await adjustUserLoyaltyPoints(userId, delta);
-      setCustomers(prev => prev.map(c => c.id === userId ? { ...c, loyaltyPoints: updated.loyaltyPoints, rank: updated.rank } : c));
-      setAllUsers(prev => prev.map(u => u.id === userId ? { ...u, loyaltyPoints: updated.loyaltyPoints, rank: updated.rank } : u));
-      if (selectedCustomerDossier?.id === userId) {
-        setSelectedCustomerDossier((prev: any) => prev ? { ...prev, loyaltyPoints: updated.loyaltyPoints, rank: updated.rank } : null);
-      }
-      alert(`Loyalty points updated! New balance: ${updated.loyaltyPoints} XP (${updated.rank})`);
-    } catch (err: any) {
-      alert(err.message || 'Failed to update points.');
     }
   };
 

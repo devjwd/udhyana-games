@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { Toaster, toast } from 'react-hot-toast';
 import Image from 'next/image';
@@ -28,7 +28,6 @@ import {
   getConsoles,
   getBaseHourlyRate,
   getExtraControllerRate,
-  addWaitlistEntry,
   removeWaitlistEntry,
   startSessionFromWaitlist,
   endGameSession,
@@ -43,7 +42,6 @@ import {
   processPosCheckout,
   getDailyShiftSummary,
   searchUsers,
-  startPostpaidSession,
   settleAndEndPostpaidSession
 } from '@/backend/actions';
 
@@ -511,16 +509,6 @@ export default function ReceptionPortal() {
   };
 
   // Waitlist Handlers
-  const handleAddToWaitlist = async (name: string, requestedStation: string) => {
-    try {
-      await addWaitlistEntry(name, requestedStation);
-      toast.success(`${name} added to waitlist queue!`);
-      await fetchLiveDashboardData();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to add to waitlist.';
-      toast.error(message);
-    }
-  };
 
   const handleAssignWaitlist = (waiter: WaitlistEntry) => {
     setAssignWaitlistModalWaiter(waiter);
@@ -712,54 +700,6 @@ export default function ReceptionPortal() {
   };
 
   // Postpaid Session Handlers
-  const handleStartPostpaidSession = async (params: {
-    consoleId: string;
-    guestName: string;
-    userId?: string;
-    phone?: string;
-    extraControllers?: number;
-  }) => {
-    try {
-      toast.loading('Starting open session...', { id: 'start-postpaid' });
-      const res = await startPostpaidSession(
-        params.consoleId,
-        params.guestName,
-        params.userId,
-        params.phone,
-        params.extraControllers
-      );
-
-      if (res && 'error' in res && res.error) {
-        throw new Error(res.error);
-      }
-
-      soundManager.playSuccessTone();
-      toast.success(`Open session ACTIVE for ${params.guestName}! Timer running.`, { id: 'start-postpaid' });
-      await fetchLiveDashboardData();
-    } catch (err: unknown) {
-      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-      const isNetworkErr = err instanceof TypeError || (err instanceof Error && (err.message.includes('fetch') || err.message.includes('network') || err.message.includes('Failed to fetch')));
-      if (isOffline || isNetworkErr) {
-        try {
-          const { syncManager } = await import('@/lib/local-db/sync-manager');
-          await syncManager.enqueue('START_POSTPAID_SESSION', {
-            consoleId: params.consoleId,
-            guestName: params.guestName,
-            userId: params.userId,
-            extraControllers: params.extraControllers || 0,
-          });
-          toast.success(`Network offline — open session saved locally for ${params.guestName}!`, { id: 'start-postpaid', icon: '💾', duration: 5000 });
-          await fetchLiveDashboardData();
-          return;
-        } catch (queueErr) {
-          console.error('Failed to queue offline postpaid session:', queueErr);
-        }
-      }
-      const message = err instanceof Error ? err.message : 'Failed to start postpaid session.';
-      toast.error(message, { id: 'start-postpaid' });
-      throw err;
-    }
-  };
 
   const handleConfirmPostpaidCheckout = async (
     sessionId: string,

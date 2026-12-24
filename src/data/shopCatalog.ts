@@ -71,7 +71,7 @@ export function getMergedShopProducts(dbProducts: Array<{
   });
 }
 
-export function getShopProductById(id: string, dbProduct?: ProductItem | null): ProductItem | null {
+export function getShopProductById(dbProduct?: ProductItem | null): ProductItem | null {
   if (!dbProduct) return null;
 
   return {

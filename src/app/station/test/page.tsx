@@ -1,4 +1,3 @@
-import React from 'react';
 import PodDiagnosticClient from './PodDiagnosticClient';
 
 export const metadata = {

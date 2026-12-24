@@ -2,6 +2,7 @@
   "loadRemoteUrl": false,
   "offlineFirst": true,
   "serverUrl": "",
-  "apiBaseUrl": "",
+  "apiBaseUrl": "https://udhyana.com",
+  "productionEnabled": false,
   "notes": "Offline-first reception desktop app. Loads local standalone terminal instantly without network dependency."
 }

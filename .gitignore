@@ -63,3 +63,6 @@ next-env.d.ts
 # ide
 .idea/
 
+/ReceptionData/
+
+/Udhyana Station Pod/

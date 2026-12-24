@@ -1,0 +1,27 @@
+UDHYANA GAMES | STATION POD | Windows x64
+Copy the whole clean Udhyana Station Pod folder to a writable local folder on each tablet.
+Never clone a tablet after pairing. Its Data folder contains its unique credentials.
+Keep the tablet in landscape, with Windows signed in. No touchscreen or Node installation is required.
+Use a USB keyboard/mouse for initial Windows setup if necessary.
+
+1. Run the paired Udhyana Reception Folder on the desk PC. Keep its ReceptionData private.
+2. Connect to the same trusted private LAN. Reception uses TCP 47831 and optional UDP 47831 discovery.
+   Allow the Reception app on the private network only. No internet port forwarding is needed.
+   If discovery is blocked, set Config/addresses.json to the desk PC's LAN address, e.g. ["192.168.1.20"].
+3. Open Start Pod.exe. The tablet displays six digits. In Reception > Pods, select the station, enter
+   those digits and click Pair tablet. The code changes after five minutes.
+4. Optional: double-click Enable startup.cmd on the tablet to launch after Windows sign-in.
+   Alt+F4 closes the display. Disable startup.cmd removes this user's startup shortcut.
+5. At Reception, open Pods > Open Promotions folder. Copy videos or images there. Click Refresh files,
+   select content and a target, then Sync to pods. All stations replaces individual overrides.
+   Use numbered filenames, 720p H.264 MP4 or VP8 WebM, JPG, PNG or WebP. Up to 512 MB each.
+   Idle clips are muted. During play the selected duration caps each break. Only 30 and 60 minute
+   timed sessions have mid-session ads. The final five minutes, pauses and open tabs have none.
+6. Wait for Synced. This confirms file transfer, not codec compatibility. Test a clip at each tablet.
+   Media uses local hash filenames. Removed items leave the playlist but cached files stay on disk.
+   If disk space runs low, close the pod, back up Promotions and remove unused cached clips.
+7. If Reception is unreachable the last active timer runs locally; cached idle media can still play.
+   Reconnect to confirm station availability. This is a display, not a console lock.
+   To move a tablet between stations, unpair it at Reception and enter the newly displayed code.
+Keep server.key only in ReceptionData/Pods. The public Config/server.crt must match Reception.
+The pod executable is unsigned. Only use the build you copied from your own Reception PC.

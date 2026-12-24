@@ -1814,7 +1814,7 @@ export async function removeWaitlistEntry(id: string) {
 
 export async function processPosCheckout(
   orderItems: { name: string; price: number; type: string; quantity?: number; id?: string }[],
-  totalAmount: number,
+  _totalAmount: number,
   paymentMethod: string,
   sessionItems: {
     guestName: string;

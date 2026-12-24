@@ -17,7 +17,6 @@ class SyncManager {
   private lastSyncedAt: Date | null = null;
   private lastError: string | null = null;
   private listeners: Set<SyncStatusListener> = new Set();
-  private timer: NodeJS.Timeout | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -35,7 +34,7 @@ class SyncManager {
       });
 
       // Auto periodic sync every 30 seconds when online
-      this.timer = setInterval(() => {
+      setInterval(() => {
         if (this.isOnline && !this.isSyncing) {
           this.triggerSync();
         }

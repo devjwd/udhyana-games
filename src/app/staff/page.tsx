@@ -86,7 +86,6 @@ export default function MobileStaffPortal() {
   // Modals
   const [customTimeModalSession, setCustomTimeModalSession] = useState<ActiveSession | null>(null);
   const [customAddMins, setCustomAddMins] = useState<string>('15');
-  const [postpaidSettleSession, setPostpaidSettleSession] = useState<ActiveSession | null>(null);
 
   // Preferences
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -377,7 +376,6 @@ export default function MobileStaffPortal() {
         },
       ],
     });
-    setPostpaidSettleSession(null);
   };
 
   // Launch New Session
