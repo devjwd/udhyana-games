@@ -126,9 +126,9 @@ export default function TvControlPanel() {
   }, []);
 
   useEffect(() => {
-    fetchFleet();
+    const first = setTimeout(fetchFleet, 0);
     const interval = setInterval(fetchFleet, 3500);
-    return () => clearInterval(interval);
+    return () => { clearTimeout(first); clearInterval(interval); };
   }, [fetchFleet]);
 
   const handleTriggerPodTest = async (

@@ -12,6 +12,8 @@ export interface Session {
   startTime: string | Date;
   endTime: string | Date;
   checkedOutAt?: string | Date | null;
+  pausedAt?: string | Date | null;
+  pausedMs?: number;
   pausedRemainingSeconds?: number | null;
   billingType?: 'PREPAID' | 'POSTPAID';
   extraControllers?: number;

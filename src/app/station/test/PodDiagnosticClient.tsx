@@ -1,11 +1,11 @@
 'use client';
-
+import { useRouter } from 'next/navigation';
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from './PodDiagnostic.module.css';
 import { stationSounds } from '../utils/stationSounds';
 
 export default function PodDiagnosticClient() {
-  // Device & Screen Specs
+  const router = useRouter();
   const [screenRes, setScreenRes] = useState<string>('Detecting...');
   const [touchPoints, setTouchPoints] = useState<number>(0);
   const [batteryLevel, setBatteryLevel] = useState<string>('AC Power / N/A');
@@ -30,33 +30,35 @@ export default function PodDiagnosticClient() {
 
   // Detect specs on mount
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    const measure = () => {
       setScreenRes(`${window.screen.width} x ${window.screen.height} (Viewport: ${window.innerWidth} x ${window.innerHeight})`);
       setTouchPoints(navigator.maxTouchPoints || 0);
-
-      // Battery API if supported
-      if ('getBattery' in navigator) {
-        (navigator as unknown as { getBattery: () => Promise<{ level: number; charging: boolean }> })
-          .getBattery()
-          .then((battery) => {
-            const pct = Math.round(battery.level * 100);
-            setBatteryLevel(`${pct}% ${battery.charging ? '(Plugged In)' : '(On Battery)'}`);
-          })
-          .catch(() => {});
-      }
-
-      // Check CacheStorage
-      if ('caches' in window) {
-        caches.open('udhyana-pod-media-v1').then(async (cache) => {
-          try {
-            const keys = await cache.keys();
-            setCachedMediaCount(keys.length);
-          } catch {
-            // ignore
-          }
-        });
-      }
+    };
+    const frame = requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    // Battery API if supported
+    if ('getBattery' in navigator) {
+      (navigator as unknown as { getBattery: () => Promise<{ level: number; charging: boolean }> })
+        .getBattery()
+        .then((battery) => {
+          const pct = Math.round(battery.level * 100);
+          setBatteryLevel(`${pct}% ${battery.charging ? '(Plugged In)' : '(On Battery)'}`);
+        })
+        .catch(() => {});
     }
+
+    // Check CacheStorage
+    if ('caches' in window) {
+      caches.open('udhyana-pod-media-v1').then(async (cache) => {
+        try {
+          const keys = await cache.keys();
+          setCachedMediaCount(keys.length);
+        } catch {
+          // ignore
+        }
+      });
+    }
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', measure); };
   }, []);
 
   // Ping Server Test
@@ -82,9 +84,9 @@ export default function PodDiagnosticClient() {
   }, []);
 
   useEffect(() => {
-    runPingTest();
+    const first = setTimeout(runPingTest, 0);
     const interval = setInterval(runPingTest, 5000);
-    return () => clearInterval(interval);
+    return () => { clearTimeout(first); clearInterval(interval); };
   }, [runPingTest]);
 
   // Touch Matrix handlers
@@ -148,7 +150,7 @@ export default function PodDiagnosticClient() {
 
   // Launch Live Kiosk
   const launchStation = (id: string) => {
-    window.location.href = `/station/${encodeURIComponent(id)}`;
+    router.push('/station/' + encodeURIComponent(id));
   };
 
   return (
@@ -266,10 +268,10 @@ export default function PodDiagnosticClient() {
 
             <button
               type="button"
-              className={`${styles.btnTest} ${styles.btnAlarm} ${playingSound === "Time's Up Alarm" ? styles.btnTestActive : ''}`}
-              onClick={() => testSound("Time's Up Alarm", () => stationSounds.playTimeUpAlarm())}
+              className={`${styles.btnTest} ${styles.btnAlarm} ${playingSound === "Time&apos;s Up Alarm" ? styles.btnTestActive : ''}`}
+              onClick={() => testSound("Time&apos;s Up Alarm", () => stationSounds.playTimeUpAlarm())}
             >
-              <span>🚨</span> Time's Up Alarm
+              <span>🚨</span> Time&apos;s Up Alarm
             </button>
 
             <button
@@ -282,7 +284,7 @@ export default function PodDiagnosticClient() {
           </div>
 
           <div style={{ fontSize: '0.75rem', color: 'rgba(255, 255, 255, 0.45)' }}>
-            ✓ Zero external MP3 files required — generated live by the tablet's sound hardware.
+            ✓ Zero external MP3 files required — generated live by the tablet&apos;s sound hardware.
           </div>
         </div>
 
@@ -321,7 +323,7 @@ export default function PodDiagnosticClient() {
               className={`${styles.btnTest} ${styles.btnAlarm}`}
               onClick={() => setActiveColorTest('RED')}
             >
-              <span>🟥</span> Crimson (Time's Up Flash)
+              <span>🟥</span> Crimson (Time&apos;s Up Flash)
             </button>
 
             <button
@@ -440,7 +442,7 @@ export default function PodDiagnosticClient() {
           style={{ backgroundColor: 'rgba(255, 0, 50, 0.45)', color: '#ff0055' }}
           onClick={() => setActiveColorTest(null)}
         >
-          <span>Time's Up Expired Crimson Flash Preview (Tap to exit)</span>
+          <span>Time&apos;s Up Expired Crimson Flash Preview (Tap to exit)</span>
         </div>
       )}
 

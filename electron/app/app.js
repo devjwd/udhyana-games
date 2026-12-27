@@ -212,6 +212,7 @@ async function loadState() {
             billingType: session.billingType,
             controllers: session.extraControllers || 0,
             isPaused: session.isPaused || session.status === 'PAUSED',
+            setup: session.setup ?? (session.status === 'PAUSED' && !!session.pausedAt && asTimestamp(session.pausedAt) === asTimestamp(session.startTime)),
             pausedRemainingMs: session.pausedRemainingMs || (session.pausedRemainingSeconds || 0) * 1000,
           };
         });
@@ -329,7 +330,7 @@ function renderConsolesSelector() {
     if (session) {
       isOccupied = true;
       if (session.isPaused) {
-        statusText = `${session.playerName || 'Player'} (PAUSED)`;
+        statusText = `${session.playerName || 'Player'} (${session.setup ? 'SETTING UP' : 'PAUSED'})`;
         statusClass = 'text-paused';
       } else {
         const remainingMs = session.endTime - now;
@@ -560,10 +561,11 @@ function renderStationsMonitor() {
     const clock = time => new Date(time).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
     const player = session ? (session.playerName || 'Walk-in') + (session.controllers > 0 ? ' · +' + session.controllers + ' controllers' : '') :
       booking ? 'Reserved · ' + booking.playerName + ' · ' + clock(booking.startTime) : 'PKR ' + (c.rate ?? state.baseRate) + ' / hour';
-    const detail = !session ? 'Ready to play' : open ? 'Pay on exit · elapsed' : paused ? 'Time remaining' :
+    const detail = !session ? 'Ready to play' : session.setup ? 'Timer not started' : open ? 'Pay on exit · elapsed' : paused ? 'Time remaining' :
       (key === 'expired' ? 'Ended ' : 'Ends ') + clock(session.endTime);
     const extras = session?.addons?.map(x => x.quantity + ' × ' + x.name).join(', ') || '';
     const actions = !session ? [['Assign station', 'quickAssign']] :
+      session.setup ? [['Start timer','togglePauseSession'],['Move','openTransferModal']] :
       open ? [['Settle & print','settleDeskPostpaid']] :
       [['+ Time','openExtendModal'],['Move','openTransferModal'],[paused?'Resume':'Pause','togglePauseSession'],[key==='expired'?'Checkout':'End','endSession']];
     const signature = JSON.stringify([key,name,platform,player,detail,extras,open,!!booking]);
@@ -579,7 +581,7 @@ function renderStationsMonitor() {
       tile.innerHTML = `
         <div class="timer-heading">
           <div><h3>${escapeHtml(name)}</h3><small>${escapeHtml(platform)}</small></div>
-          <span>${statuses[key]}</span>
+          <span>${session?.setup ? 'Setting up' : statuses[key]}</span>
         </div>
         <div class="timer-value">${session ? '' : 'Ready to play'}</div>
         <div class="timer-detail">${session ? escapeHtml(detail) : ''}</div>
@@ -599,7 +601,7 @@ function renderStationsMonitor() {
     tile.hidden = (monitorFilter !== 'all' && key !== monitorFilter) ||
       ![name,platform,player,c.name,c.type].join(' ').toLowerCase().includes(term);
     if (session) {
-      const seconds = open ? Math.floor(((session.pausedAt || now) - session.startTime - (session.pausedMs || 0))/1000) :
+      const seconds = session.setup && open ? 0 : open ? Math.floor(((session.pausedAt || now) - session.startTime - (session.pausedMs || 0))/1000) :
         key === 'expired' ? Math.floor(-left/1000) : Math.ceil(left/1000);
       const value = Number.isFinite(seconds) ? (key === 'expired' ? '+' : '') + formatTime(Math.max(0,seconds)) : '—';
       const timer = tile.querySelector('.timer-value');
@@ -712,7 +714,7 @@ function renderHistory() {
 // STATION OPERATIONAL HELPERS: PAUSE & TRANSFER
 // =========================================================
 
-window.togglePauseSession = function(consoleId) {
+window.togglePauseSession = async function(consoleId) {
   const session = state.activeSessions[consoleId];
   if (!session) return;
 
@@ -727,13 +729,28 @@ window.togglePauseSession = function(consoleId) {
     }
   } else {
     // Resume session
-    session.isPaused = false;
-    session.endTime = Date.now() + (session.pausedRemainingMs || 0);
-    if (window.terminalAPI?.sessionAction) {
-      window.terminalAPI.sessionAction('RESUME', { consoleId }).catch(() => {
-        queueOfflineMutation('RESUME', { consoleId });
-      });
+    const startedAt = Date.now();
+    const payload = { consoleId, sessionId: session.id, sessionRef: session.clientRef, occurredAt: new Date(startedAt).toISOString() };
+    if (session.starting) return;
+    session.starting = true;
+    try {
+      const result = await window.terminalAPI.sessionAction('RESUME', payload);
+      if (!result?.success) {
+        alert(result?.error || 'Could not start the timer.');
+        await syncWithCloudDatabase();
+        return;
+      }
+    } catch (error) {
+      alert(error.message);
+      return;
+    } finally {
+      delete session.starting;
     }
+    if (session.setup) { session.startTime = startedAt; session.setup = false; session.pausedAt = null; session.pausedMs = 0; }
+    session.isPaused = false;
+    session.status = 'ACTIVE';
+    session.endTime = startedAt + (session.pausedRemainingMs || 0);
+
     delete session.pausedRemainingMs;
   }
 
@@ -1717,6 +1734,7 @@ document.getElementById('start-postpaid-btn').onclick = async () => {
       startTime: new Date(result.session?.startTime || startTime).getTime(),
       endTime: new Date(result.session?.endTime || startTime + 86400000).getTime(),
       billingType: 'POSTPAID',
+      setup: true, isPaused: true, pausedAt: startTime, pausedRemainingMs: 86400000,
       controllers: extraControllers,
       userId,
     };
@@ -1865,14 +1883,15 @@ document.getElementById('checkout-btn').onclick = async () => {
         totalSeconds: item.durationHours * 3600,
         controllers: item.controllers,
         totalPaid: item.price,
-        isPaused: false,
+        setup: true, isPaused: true, pausedAt: now, pausedRemainingMs: durationMs,
+        clientRef: mutationId + ':' + localSessions.length,
       }]);
 
       sessionData.push({
         stationName: item.consoleName || item.name,
         playerName: item.playerName || 'Guest',
-        startTime: new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        endTime: new Date(now + durationMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        startTime: 'Awaiting staff',
+        endTime: 'Set when play starts',
         duration: `${item.durationHours} Hour${item.durationHours > 1 ? 's' : ''}`,
         controllers: item.controllers || 0,
       });
@@ -1924,7 +1943,10 @@ document.getElementById('checkout-btn').onclick = async () => {
   }
   checkoutDraft = null;
   setCloudStatus(!result.isOffline);
-  for (const [consoleId, session] of localSessions) state.activeSessions[consoleId] = session;
+  for (const [consoleId, session] of localSessions) {
+    session.id = result.createdSessions?.find(s => s.consoleId === consoleId)?.id;
+    state.activeSessions[consoleId] = session;
+  }
   const chargedTotal = Number(result.totalAmount ?? result.order?.totalAmount ?? finalTotal);
   const description = saleItems.map(i => i.name).join(', ');
 
@@ -2486,7 +2508,8 @@ async function flushOfflineQueue() {
 }
 
 async function syncWithCloudDatabase() {
-  if (!window.terminalAPI?.fetchLiveState) return;
+  if (!window.terminalAPI?.fetchLiveState || syncWithCloudDatabase.busy) return;
+  syncWithCloudDatabase.busy = true;
 
   try {
     const data = await window.terminalAPI.fetchLiveState();
@@ -2523,6 +2546,7 @@ async function syncWithCloudDatabase() {
             endTime: new Date(s.endTime).getTime(),
             status: s.status,
             isPaused: s.status === 'PAUSED',
+            setup: s.status === 'PAUSED' && !!s.pausedAt && !s.pausedMs && Date.parse(s.pausedAt) === Date.parse(s.startTime),
             pausedRemainingMs: (s.pausedRemainingSeconds || 0) * 1000,
           };
         });
@@ -2556,6 +2580,8 @@ async function syncWithCloudDatabase() {
   } catch (err) {
     console.warn('[Sync] Could not reach cloud backend, running locally:', err);
     setCloudStatus(false);
+  } finally {
+    syncWithCloudDatabase.busy = false;
   }
 }
 
@@ -2612,7 +2638,7 @@ async function initializeReception() {
   document.documentElement.classList.remove('app-loading');
 
   syncWithCloudDatabase();
-  setInterval(syncWithCloudDatabase, 10000);
+  setInterval(syncWithCloudDatabase, 5000);
 }
 
 initializeReception().catch((err) => {

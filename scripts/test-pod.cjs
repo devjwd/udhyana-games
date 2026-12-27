@@ -30,6 +30,9 @@ async function test(){
  assert.equal((await host.manage('list')).devices[0].status,'Synced');
  console.log('Paired, published and verified both files.');
  stop();latest=null;stop=connect();
+ state.activeSessions.desk14={setup:true,isPaused:true,pausedRemainingMs:1800000,startTime:Date.now(),endTime:Date.now()+1800000,playerName:'Setup'};
+ await until(()=>latest?.session?.setup===true);
+ assert.equal(latest.session.remaining,1800000);
  state.activeSessions.desk14={startTime:Date.now()-50000,endTime:Date.now()+1750000,playerName:'Walk-in',phone:'PRIVATE'};
  await until(()=>latest?.session?.player==='Walk-in');
  assert.equal(JSON.stringify(latest).includes('PRIVATE'),false);

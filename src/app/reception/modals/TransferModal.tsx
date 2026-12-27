@@ -27,7 +27,7 @@ function TransferDialog({
 }) {
   const [targetConsoleId, setTargetConsoleId] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
+  const [openedAt] = useState(() => Date.now());
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSubmitting) onClose();
@@ -51,7 +51,7 @@ function TransferDialog({
     ? (session.pausedRemainingSeconds && session.pausedRemainingSeconds > 0 ? session.pausedRemainingSeconds : 1800)
     : session.billingType === 'POSTPAID'
     ? 3600
-    : Math.max(900, Math.floor((new Date(session.endTime).getTime() - Date.now()) / 1000));
+    : Math.max(900, Math.floor((new Date(session.endTime).getTime() - openedAt) / 1000));
 
   return (
     <div className={styles.modalOverlay} onClick={e => { if (e.target === e.currentTarget && !isSubmitting) onClose(); }} role="dialog" aria-modal="true">

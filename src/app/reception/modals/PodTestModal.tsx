@@ -230,7 +230,7 @@ export default function PodTestModal({ isOpen, onClose, consoles }: PodTestModal
           >
             <span style={{ fontSize: '1.2rem' }}>🚨</span>
             <div>
-              <div>Time's Up Alarm</div>
+              <div>Time&apos;s Up Alarm</div>
               <div style={{ fontSize: '0.68rem', opacity: 0.7, fontWeight: 500 }}>Red flash + loud buzzer</div>
             </div>
           </button>

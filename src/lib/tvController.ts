@@ -72,8 +72,7 @@ export function saveTvConfigs(configs: StationTvConfig[]): boolean {
 export function getTvConfigForStation(stationId: string): StationTvConfig | undefined {
   const configs = getTvConfigs();
   return configs.find(
-    c => c.stationId.toLowerCase() === stationId.toLowerCase() ||
-         c.stationName.toLowerCase().includes(stationId.toLowerCase())
+    c => c.stationId.toLowerCase() === stationId.toLowerCase()
   );
 }
 

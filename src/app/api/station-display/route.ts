@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { inSetup } from '@/lib/sessionSetup';
 import fs from 'fs';
 import path from 'path';
 import { requirePod, requireStaff } from '@/lib/apiAuth';
@@ -28,6 +29,8 @@ interface RawSession {
   startTime: Date | string;
   endTime: Date | string;
   pausedRemainingSeconds?: number | null;
+  pausedAt?: Date | string | null;
+  pausedMs?: number;
   extraControllers?: number;
   guestName?: string | null;
   user?: { fullName?: string | null; username?: string | null } | null;
@@ -244,14 +247,14 @@ export async function GET(req: NextRequest) {
   const startTime = new Date(activeSession.startTime);
   const endTime = new Date(activeSession.endTime);
   const totalDurationSeconds = Math.max(0, Math.floor((endTime.getTime() - startTime.getTime()) / 1000));
-  const elapsedSeconds = Math.max(0, Math.floor((now.getTime() - startTime.getTime()) / 1000));
+  const elapsedSeconds = inSetup(activeSession) ? 0 : Math.max(0, Math.floor((now.getTime() - startTime.getTime()) / 1000));
 
   let status: 'ACTIVE' | 'ENDING_SOON' | 'EXPIRED' | 'PAUSED' = 'ACTIVE';
   let remainingSeconds = 0;
 
   if (activeSession.status === 'PAUSED') {
     status = 'PAUSED';
-    remainingSeconds = Math.max(0, activeSession.pausedRemainingSeconds ?? 60);
+    remainingSeconds = activeSession.billingType === 'POSTPAID' ? elapsedSeconds : Math.max(0, activeSession.pausedRemainingSeconds ?? 60);
   } else if (activeSession.billingType === 'POSTPAID') {
     status = 'ACTIVE';
     remainingSeconds = elapsedSeconds; // counts up
@@ -289,6 +292,7 @@ export async function GET(req: NextRequest) {
     session: {
       id: activeSession.id,
       status,
+      setup: inSetup(activeSession),
       guestName,
       billingType: activeSession.billingType || 'PREPAID',
       remainingSeconds,

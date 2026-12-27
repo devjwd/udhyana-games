@@ -80,23 +80,17 @@ function PostpaidCheckoutDialog({
 
   // Printer support
   const [printers, setPrinters] = useState<ElectronPrinter[]>([]);
-  const [selectedPrinter, setSelectedPrinter] = useState<string>('');
-  const [silentPrint, setSilentPrint] = useState<boolean>(true);
+  const [selectedPrinter, setSelectedPrinter] = useState(() => {
+    try { return localStorage.getItem('pos_thermal_printer_name') || ''; } catch { return ''; }
+  });
+  const [silentPrint, setSilentPrint] = useState(() => {
+    try { return localStorage.getItem('pos_thermal_silent_print') !== 'false'; } catch { return true; }
+  });
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
 
   const electronApi = getElectronApi();
   const isDesktop = Boolean(electronApi?.isDesktop);
 
-  useEffect(() => {
-    try {
-      const savedPrinter = localStorage.getItem('pos_thermal_printer_name');
-      if (savedPrinter) setSelectedPrinter(savedPrinter);
-      const savedSilent = localStorage.getItem('pos_thermal_silent_print');
-      if (savedSilent !== null) setSilentPrint(savedSilent !== 'false');
-    } catch {
-      // ignore storage access errors
-    }
-  }, []);
 
   // Calculate elapsed time from session start
   const startTime = useMemo(() => new Date(session.startTime), [session.startTime]);

@@ -12,6 +12,7 @@ export type StationStatus = 'IDLE' | 'ACTIVE' | 'ENDING_SOON' | 'EXPIRED' | 'PAU
 
 export interface SessionInfo {
   id: string | null;
+  setup?: boolean;
   status: StationStatus;
   guestName: string;
   billingType: string;

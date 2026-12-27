@@ -86,9 +86,9 @@ export default function PodControlPanel() {
   }, []);
 
   useEffect(() => {
-    fetchFleet();
+    const first = setTimeout(fetchFleet, 0);
     const interval = setInterval(fetchFleet, 3500);
-    return () => clearInterval(interval);
+    return () => { clearTimeout(first); clearInterval(interval); };
   }, [fetchFleet]);
 
   const triggerPodAction = async (payload: Record<string, unknown>, actionName: string) => {

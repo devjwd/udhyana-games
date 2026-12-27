@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 delete process.env.ELECTRON_RUN_AS_NODE;
 
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
@@ -562,12 +561,10 @@ async function flushOfflineQueue() {
               const sessStart = s.startTime ? new Date(s.startTime) : orderCreated;
               const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
               const sessEnd = s.endTime ? new Date(s.endTime) : new Date(sessStart.getTime() + durSec * 1000);
-              const isStillActive = sessEnd.getTime() > Date.now();
-              const sessStatus = isStillActive ? 'ACTIVE' : 'COMPLETED';
 
               await client.query(
-                'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "checkedOutAt") VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)',
-                [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', sessStart, sessEnd, sessStatus, userId || null, isStillActive ? null : sessEnd]
+                'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "pausedAt") VALUES ($1, $2, $3, $4, $5, $6, $7, $9, $8, $5)',
+                [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', sessStart, sessEnd, 'PAUSED', userId || null, durSec]
               );
             }
             const totalDurationHours = sessionData.length > 0
@@ -605,17 +602,13 @@ async function flushOfflineQueue() {
               ['PAUSED', Number(remainingSeconds) || 60, consoleId, 'ACTIVE']
             );
           } else if (action === 'RESUME') {
-            const s = await pool.query('SELECT "pausedRemainingSeconds" FROM "GameSession" WHERE "consoleId" = $1 AND status = $2', [consoleId, 'PAUSED']);
-            const sec = s.rows[0]?.pausedRemainingSeconds || 60;
-            await pool.query(
-              'UPDATE "GameSession" SET status = $1, "endTime" = NOW() + make_interval(secs => $2), "pausedRemainingSeconds" = 0 WHERE "consoleId" = $3 AND status = $4',
-              ['ACTIVE', sec, consoleId, 'PAUSED']
-            );
+            await resumeDirect(pool, item.payload);
+
           } else if (action === 'TRANSFER') {
             const { fromConsoleId, toConsoleId } = item.payload || {};
             if (fromConsoleId && toConsoleId) {
               const destBusy = await pool.query(
-                'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+                'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND (status = $3 OR "endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
                 [toConsoleId, 'ACTIVE', 'PAUSED']
               );
               if (destBusy.rows.length === 0) {
@@ -777,7 +770,7 @@ handleReceptionIpc('terminal:save-app-state', (event, appState) => {
     throw new Error('Invalid reception app state.');
   }
   const saved = setReceptionSection('appState', appState);
-  if(saved)podSnapshot=appState;
+  if (saved) { podSnapshot = appState; refreshScreens(appState); }
   if (saved && tvWindow && !tvWindow.isDestroyed()) {
     tvWindow.webContents.send('tv:state-updated', appState);
   }
@@ -847,7 +840,7 @@ handleReceptionIpc('terminal:fetch-live', async () => {
                     GROUP BY c.id
                     ORDER BY c.id ASC`),
         pool.query('SELECT id, name, price FROM "Snack" ORDER BY name ASC'),
-        pool.query(`SELECT s.id, s."consoleId", s."guestName", s."startTime", s."endTime", s.status, s."pausedRemainingSeconds", s."billingType", s."extraControllers", s."userId", u.username, u."fullName", u.phone
+        pool.query(`SELECT s.id, s."consoleId", s."guestName", s."startTime", s."endTime", s.status, s."pausedAt", s."pausedMs", s."pausedRemainingSeconds", s."billingType", s."extraControllers", s."userId", u.username, u."fullName", u.phone
                     FROM "GameSession" s LEFT JOIN "User" u ON s."userId" = u.id
                     WHERE s.status IN ('ACTIVE', 'PAUSED') ORDER BY s."endTime" ASC`),
         pool.query(`SELECT b.id, b."consoleId", c."hardwareTitle" AS "consoleName", b."startTime", b."endTime", u."fullName", u.username, u.phone
@@ -872,6 +865,7 @@ handleReceptionIpc('terminal:fetch-live', async () => {
           startTime: s.startTime?.toISOString ? s.startTime.toISOString() : s.startTime,
           endTime: s.endTime?.toISOString ? s.endTime.toISOString() : s.endTime,
           status: s.status,
+          pausedAt: s.pausedAt, pausedMs: s.pausedMs,
           pausedRemainingSeconds: s.pausedRemainingSeconds || 0,
           billingType: s.billingType || 'PREPAID',
           extraControllers: s.extraControllers || 0,
@@ -951,7 +945,7 @@ handleReceptionIpc('terminal:checkout', async (event, orderPayload) => {
         if (sessionData.length > 0) {
           const consoleIds = sessionData.map((s) => String(s.consoleId));
           const conflictRes = await client.query(
-            'SELECT "consoleId" FROM "GameSession" WHERE "consoleId" = ANY($1::text[]) AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+            'SELECT "consoleId" FROM "GameSession" WHERE "consoleId" = ANY($1::text[]) AND status IN ($2, $3) AND (status = $3 OR "endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
             [consoleIds, 'ACTIVE', 'PAUSED']
           );
           if (conflictRes.rows.length > 0) {
@@ -976,8 +970,8 @@ handleReceptionIpc('terminal:checkout', async (event, orderPayload) => {
           const sessId = generateId('sess');
           const durSec = Number(s.durationSeconds) || (Number(s.durationHours) * 3600) || 3600;
           await client.query(
-            'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId") VALUES ($1, $2, $3, $4, NOW(), NOW() + make_interval(secs => $5), $6, 0, $7)',
-            [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', durSec, 'ACTIVE', userId || null]
+            'INSERT INTO "GameSession" (id, "clientRef", "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "userId", "pausedAt") VALUES ($1, $2, $3, $4, NOW(), NOW() + make_interval(secs => $5), $6, $5, $7, NOW())',
+            [sessId, mutationId ? `${mutationId}:${sessionIndex}` : null, s.consoleId, s.playerName || walkInName || 'Guest', durSec, 'PAUSED', userId || null]
           );
         }
 
@@ -1028,6 +1022,21 @@ handleReceptionIpc('terminal:booking-action', (_event, payload) => callTerminalA
   body: JSON.stringify({ ...payload, action: 'BOOKING' }),
 }));
 
+async function resumeDirect(pool, payload) {
+  const at = payload.occurredAt ? new Date(payload.occurredAt) : new Date();
+  const result = await pool.query(`
+    UPDATE "GameSession" SET
+      status = 'ACTIVE',
+      "startTime" = CASE WHEN "pausedAt" = "startTime" AND "pausedMs" = 0 THEN $1 ELSE "startTime" END,
+      "endTime" = $1::timestamp + make_interval(secs => COALESCE(NULLIF("pausedRemainingSeconds",0),60)),
+      "pausedAt" = NULL, "pausedRemainingSeconds" = 0
+    WHERE "consoleId" = $2 AND status = 'PAUSED'
+      AND ($3::text IS NULL OR id = $3)
+      AND ($3::text IS NOT NULL OR $4::text IS NULL OR "clientRef" = $4)
+    RETURNING id`, [at, payload.consoleId, payload.sessionId || null, payload.sessionRef || null]);
+  return result.rowCount > 0;
+}
+
 handleReceptionIpc('terminal:session-action', async (event, { action, payload }) => {
   if (['WAITLIST_ADD','WAITLIST_CANCEL','WAITLIST_START','TAB_ITEMS','TAB_SETTLE'].includes(action)) {
     return callTerminalApi('/api/terminal',{method:'POST',body:JSON.stringify({...payload,action})});
@@ -1049,11 +1058,9 @@ handleReceptionIpc('terminal:session-action', async (event, { action, payload })
         await pool.query('UPDATE "GameSession" SET status = $1, "pausedRemainingSeconds" = $2 WHERE "consoleId" = $3 AND status = $4', ['PAUSED', remainingSeconds || 60, consoleId, 'ACTIVE']);
         return { success: true };
       } else if (action === 'RESUME') {
-        const { consoleId } = payload;
-        const s = await pool.query('SELECT "pausedRemainingSeconds" FROM "GameSession" WHERE "consoleId" = $1 AND status = $2', [consoleId, 'PAUSED']);
-        const sec = s.rows[0]?.pausedRemainingSeconds || 60;
-        await pool.query('UPDATE "GameSession" SET status = $1, "endTime" = NOW() + make_interval(secs => $2), "pausedRemainingSeconds" = 0 WHERE "consoleId" = $3 AND status = $4', ['ACTIVE', sec, consoleId, 'PAUSED']);
-        return { success: true };
+        const started = await resumeDirect(pool, payload);
+        return started ? { success: true } : { success: false, error: 'Session changed. Refresh the station.' };
+
       } else if (action === 'END') {
         const { consoleId } = payload;
         await pool.query('UPDATE "GameSession" SET status = $1, "checkedOutAt" = NOW() WHERE "consoleId" = $2 AND status IN ($3, $4)', ['COMPLETED', consoleId, 'ACTIVE', 'PAUSED']);
@@ -1119,7 +1126,7 @@ handleReceptionIpc('terminal:session-action', async (event, { action, payload })
         const { fromConsoleId, toConsoleId } = payload;
         if (!fromConsoleId || !toConsoleId) throw new Error('Source and destination consoleIds are required.');
         const destOccupied = await pool.query(
-          'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+          'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND (status = $3 OR "endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
           [toConsoleId, 'ACTIVE', 'PAUSED']
         );
         if (destOccupied.rows.length > 0) throw new Error('Destination station is already occupied.');
@@ -1132,14 +1139,14 @@ handleReceptionIpc('terminal:session-action', async (event, { action, payload })
       } else if (action === 'START_POSTPAID') {
         const { consoleId, guestName, userId, extraControllers } = payload;
         const occupied = await pool.query(
-          'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND ("endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
+          'SELECT id FROM "GameSession" WHERE "consoleId" = $1 AND status IN ($2, $3) AND (status = $3 OR "endTime" > NOW() OR "billingType" = \'POSTPAID\') LIMIT 1',
           [consoleId, 'ACTIVE', 'PAUSED']
         );
         if (occupied.rows.length > 0) throw new Error(`Station ${consoleId} is currently occupied.`);
         const sId = generateId('sess');
         await pool.query(
-          'INSERT INTO "GameSession" (id, "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "billingType", "extraControllers", "userId") VALUES ($1, $2, $3, NOW(), NOW() + interval \'24 hours\', \'ACTIVE\', 0, \'POSTPAID\', $4, $5)',
-          [sId, consoleId, guestName || 'Guest', Number(extraControllers) || 0, userId || null]
+          'INSERT INTO "GameSession" (id, "consoleId", "guestName", "startTime", "endTime", status, "pausedRemainingSeconds", "billingType", "extraControllers", "userId", "pausedAt", "clientRef") VALUES ($1, $2, $3, NOW(), NOW() + interval \'24 hours\', \'PAUSED\', 86400, \'POSTPAID\', $4, $5, NOW(), $6)',
+          [sId, consoleId, guestName || 'Guest', Number(extraControllers) || 0, userId || null, payload.mutationId || null]
         );
         return { success: true, sessionId: sId };
       } else if (action === 'SETTLE_POSTPAID') {
@@ -1347,12 +1354,11 @@ handleReceptionIpc('tv:save-station', (event, { stationId, ip, mac, tvBrand, hdm
   }
 });
 
-handleReceptionIpc('tv:control', async (event, { stationId, action, message, hdmiPort }) => {
+async function controlStationTv({ stationId, action, message, hdmiPort }) {
   const configs = getLocalTvConfigs();
   const tv = configs.find(
     (c) =>
-      c.stationId.toLowerCase() === stationId.toLowerCase() ||
-      c.stationName.toLowerCase().includes(stationId.toLowerCase())
+      c.stationId.toLowerCase() === stationId.toLowerCase()
   );
   if (!tv) return { success: false, message: `No TV found for station "${stationId}"` };
 
@@ -1404,9 +1410,20 @@ handleReceptionIpc('tv:control', async (event, { stationId, action, message, hdm
     return await sendLocalLgCommand(tv.ip, 'ssap://com.webos.applicationManager/launch', { id: 'com.webos.app.photovideo' });
   }
   return { success: false, message: `Action "${action}" unknown.` };
-});
+}
+handleReceptionIpc('tv:control', (_event, payload) => controlStationTv(payload));
+const applyScreen = require('./screen-mode').createScreenController(
+  (stationId, action) => controlStationTv({ stationId, action })
+);
+function refreshScreens(snapshot) {
+  if (!snapshot?.activeSessions || !snapshot?.consoles?.length) return;
+  for (const tv of getLocalTvConfigs()) {
+    if (snapshot.consoles.some(c => c.id === tv.stationId)) {
+      void applyScreen(tv, snapshot.activeSessions[tv.stationId]);
+    }
+  }
+}
 
-// =========================================================
 // The portable LAN service uses its own credentials, never the cloud terminal secret.
 let podService;
 let podSnapshot;
@@ -1430,6 +1447,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   ensureLocalDbFiles();
   startPodService();
+  setInterval(() => refreshScreens(podSnapshot), 5000).unref();
   createWindow();
 
   // Periodically check and flush offline queue every 30 seconds

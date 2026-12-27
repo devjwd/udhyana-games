@@ -112,6 +112,8 @@ export default function RemoteVideoOverlay({ video, onClose }: RemoteVideoOverla
           title={video.title || 'Remote Video'}
         />
       ) : isImage ? (
+        // Station media may be a local blob URL from the offline cache.
+        // eslint-disable-next-line @next/next/no-img-element
         <img
           className={styles.imageElement}
           src={resolvedSrc}

@@ -19,7 +19,7 @@ export default function IconPlaceholder({
   size = 64,
   showCorners = true,
   showLabel = false,
-  isHero: _isHero = false,
+
   className = '',
 }: IconPlaceholderProps) {
   return (

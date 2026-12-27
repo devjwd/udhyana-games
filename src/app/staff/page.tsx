@@ -1,5 +1,6 @@
 'use client';
 
+import { inSetup } from '@/lib/sessionSetup';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import styles from './staff.module.css';
 
@@ -21,6 +22,8 @@ interface ActiveSession {
   startTime: string;
   endTime: string;
   status: string; // ACTIVE, PAUSED, COMPLETED
+  pausedAt?: string | null;
+  pausedMs?: number;
   pausedRemainingSeconds?: number;
   billingType: string; // PREPAID, POSTPAID
   extraControllers?: number;
@@ -95,19 +98,25 @@ export default function MobileStaffPortal() {
   const audioContextRef = useRef<AudioContext | null>(null);
   const notifiedExpiredRef = useRef<Set<string>>(new Set());
 
+  const [settingsReady, setSettingsReady] = useState(false);
+
   // Initialize stored settings on mount
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const storedUrl = localStorage.getItem('udhyana_server_url') || window.location.origin;
-      const storedPin = localStorage.getItem('udhyana_staff_pin') || '';
-      const storedSound = localStorage.getItem('udhyana_staff_sound') !== 'false';
-      const storedVib = localStorage.getItem('udhyana_staff_vib') !== 'false';
+    const restore = setTimeout(() => {
+      try {
+        const storedUrl = localStorage.getItem('udhyana_server_url') || window.location.origin;
+        const storedPin = localStorage.getItem('udhyana_staff_pin') || '';
+        const storedSound = localStorage.getItem('udhyana_staff_sound') !== 'false';
+        const storedVib = localStorage.getItem('udhyana_staff_vib') !== 'false';
 
-      setServerUrl(storedUrl);
-      setStaffPin(storedPin);
-      setSoundEnabled(storedSound);
-      setVibrationEnabled(storedVib);
-    }
+        setServerUrl(storedUrl);
+        setStaffPin(storedPin);
+        setSoundEnabled(storedSound);
+        setVibrationEnabled(storedVib);
+      } catch { /* Storage disabled: keep defaults. */ }
+      setSettingsReady(true);
+    }, 0);
+    return () => clearTimeout(restore);
   }, []);
 
   // Beep Sound Synthesizer (Zero asset dependency)
@@ -190,7 +199,7 @@ export default function MobileStaffPortal() {
     } catch {
       setIsOnline(false);
     }
-  }, [serverUrl, staffPin, playChime, triggerVibration]);
+  }, [serverUrl, playChime, triggerVibration]);
 
   // History Fetcher
   const fetchHistory = useCallback(async () => {
@@ -215,26 +224,28 @@ export default function MobileStaffPortal() {
     } catch (e) {
       console.warn('Failed to fetch history:', e);
     }
-  }, [serverUrl, staffPin]);
+  }, [serverUrl]);
 
   // Poll loop: every 3 seconds for live timers
   useEffect(() => {
-    fetchLiveStatus();
+    if (!settingsReady) return;
+    const first = setTimeout(fetchLiveStatus, 0);
     const interval = setInterval(fetchLiveStatus, 3000);
-    return () => clearInterval(interval);
-  }, [fetchLiveStatus]);
+    return () => { clearTimeout(first); clearInterval(interval); };
+  }, [settingsReady, fetchLiveStatus]);
 
   // Fetch history when history tab is clicked
   useEffect(() => {
     if (activeTab === 'history') {
-      fetchHistory();
+      const first = setTimeout(fetchHistory, 0);
+      return () => clearTimeout(first);
     }
   }, [activeTab, fetchHistory]);
 
   // Timer Tick Update: Force re-render every 1 second so timers tick smoothly
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 1000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -251,7 +262,7 @@ export default function MobileStaffPortal() {
       };
     }
 
-    const diff = Math.floor((new Date(session.endTime).getTime() - Date.now()) / 1000);
+    const diff = Math.floor((new Date(session.endTime).getTime() - now) / 1000);
     if (diff <= 0) {
       const over = Math.abs(diff);
       const m = Math.floor(over / 60);
@@ -277,7 +288,7 @@ export default function MobileStaffPortal() {
   };
 
   const getPostpaidInfo = (session: ActiveSession) => {
-    const elapsed = Math.max(0, Math.floor((Date.now() - new Date(session.startTime).getTime()) / 1000));
+    const elapsed = Math.max(0, Math.floor(((session.pausedAt ? Date.parse(session.pausedAt) : now) - (session.pausedMs || 0) - new Date(session.startTime).getTime()) / 1000));
     const h = Math.floor(elapsed / 3600);
     const m = Math.floor((elapsed % 3600) / 60);
     const s = elapsed % 60;
@@ -287,7 +298,7 @@ export default function MobileStaffPortal() {
     const hours = elapsed / 3600;
     const sessionCost = Math.max(baseRate * 0.5, Math.ceil(hours * baseRate));
     const extraCost = (session.extraControllers || 0) * extraControllerRate * hours;
-    const estimatedTotal = Math.round(sessionCost + extraCost);
+    const estimatedTotal = inSetup(session) ? 0 : Math.round(sessionCost + extraCost);
 
     return {
       elapsedFormatted: formatted,
@@ -544,6 +555,7 @@ export default function MobileStaffPortal() {
                   const isPrepaid = session?.billingType === 'PREPAID';
                   const isPostpaid = session?.billingType === 'POSTPAID';
                   const isPaused = session?.status === 'PAUSED';
+                  const setup = inSetup(session);
 
                   const prepaidInfo = session && isPrepaid ? getPrepaidInfo(session) : null;
                   const postpaidInfo = session && isPostpaid ? getPostpaidInfo(session) : null;
@@ -575,7 +587,7 @@ export default function MobileStaffPortal() {
                         {!session ? (
                           <span className={`${styles.statusBadge} ${styles.statusAvailable}`}>Available</span>
                         ) : isPaused ? (
-                          <span className={`${styles.statusBadge} ${styles.statusPaused}`}>Paused</span>
+                          <span className={`${styles.statusBadge} ${styles.statusPaused}`}>{setup ? 'Setting up' : 'Paused'}</span>
                         ) : prepaidInfo?.isOvertime ? (
                           <span className={`${styles.statusBadge} ${styles.statusExpired}`}>Time Up!</span>
                         ) : isPrepaid ? (
@@ -626,7 +638,7 @@ export default function MobileStaffPortal() {
                             setActiveTab('start');
                           }}
                         >
-                          <span>➕</span> Start Session on {cons.name}
+                          <span>➕</span> Set up on {cons.name}
                         </button>
                       )}
 
@@ -666,10 +678,10 @@ export default function MobileStaffPortal() {
                             className={styles.btnControl}
                             onClick={() => handleTogglePause(session)}
                           >
-                            {isPaused ? '▶️ Resume' : '⏸️ Pause'}
+                            {setup ? '▶ Start timer' : isPaused ? '▶️ Resume' : '⏸️ Pause'}
                           </button>
 
-                          {isPrepaid ? (
+                          {setup ? null : isPrepaid ? (
                             <button
                               className={`${styles.btnControl} ${styles.btnEnd}`}
                               onClick={() => handleEndPrepaidSession(session)}
@@ -825,7 +837,7 @@ export default function MobileStaffPortal() {
                 <div className={styles.infoBanner}>
                   <strong>Pay-On-End Mode Active:</strong>
                   <br />
-                  Timer will start at 00:00:00 and track playtime. The bill calculates based on the standard lounge rate (PKR {baseRate}/hr). You settle when the customer leaves.
+                  The timer stays at zero until staff press Start timer. The bill calculates based on the standard lounge rate (PKR {baseRate}/hr). You settle when the customer leaves.
                 </div>
               )}
 
@@ -853,10 +865,10 @@ export default function MobileStaffPortal() {
                 disabled={isSubmittingStart || !selectedConsoleId}
               >
                 {isSubmittingStart
-                  ? 'Starting...'
+                  ? 'Assigning...'
                   : entryMode === 'prepaid'
-                  ? `🎮 Start Prepaid (${prepaidDurationMins}m)`
-                  : '⏱️ Start Open Timer'}
+                  ? `🎮 Set up prepaid (${prepaidDurationMins}m)`
+                  : '⏱️ Set up open session'}
               </button>
             </form>
           </div>

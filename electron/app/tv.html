@@ -120,7 +120,7 @@ function duration(seconds) {
           style = 'busy';
           if (session.isPaused) {
             style = 'paused';
-            status = 'Paused';
+            status = session.setup ? 'Setting up' : 'Paused';
           } else if (!open && remaining <= 0) {
             status = 'Checkout';
             style = 'ended';
@@ -129,7 +129,7 @@ function duration(seconds) {
             style = 'soon';
             status = 'Ending soon';
           }
-          if (open || !Number.isFinite(remaining)) {
+          if (session.setup) { detail = 'Timer not started'; } else if (open || !Number.isFinite(remaining)) {
             detail = open ? 'Open session' : 'Session in progress';
           } else if (style !== 'ended') {
             title = duration(Math.max(0,remaining));

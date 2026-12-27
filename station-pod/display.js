@@ -40,12 +40,12 @@ function update(){
  const {station:c,session:s,status,playlist:p}=snap;
  const now=Date.now(),local=now+(snap.offset||0);
  if(status==='pair')return screen('pair'+snap.code,'<div class="eyebrow">Station pairing</div><h1>'+safe(snap.code)+'</h1><p>Staff · Enter this code in Reception → Pods</p>');
+ const offline=status!=='online';
  if(!c&&offline&&p?.files.length){
    playCached(p);return;
  }
  if(!c)return screen(status||'connect','<h1>'+(status==='missing'?'Station not found':'Connecting to reception')+'</h1><p>Waiting for the local network…</p>','#ffc45b');
  const name=safe(c.name),identity='<div class="identity"><b>'+name+'</b></div>';
- const offline=status!=='online';
  if(!s){
    lastStart=null;previousElapsed=-1;
    if(offline&&p?.files.length){playCached(p);return}
@@ -60,6 +60,7 @@ function update(){
    if(i>files.length)return screen(current+'games',identity+'<h1>Games on this station</h1><div class="list">'+games.map(g=>'<div>'+safe(g)+'</div>').join('')+'</div>');
    view(current+i,'');idleNext=now+(files[i-1].image?p.seconds:120)*1000;media(files[i-1],p.seconds,false);return;
  }
+ if(s.setup){lastStart=null;previousElapsed=-1;return screen('setup'+name+s.start,identity+'<h1>Setting up</h1><p>'+safe(s.player)+' · Timer not started</p><p>Staff will start your time when you’re ready.</p>','#ffcf72')}
  if(lastStart!==s.start){
    lastStart=s.start;welcomed=Math.abs(local-s.start)<15000?now+3200:0;
    previousElapsed=-1;adKey='';adEnd=0;

@@ -47,22 +47,16 @@ export default function ReceiptSlipModal({
   pointsToRedeem = 0
 }: ReceiptSlipModalProps) {
   const [printers, setPrinters] = useState<ElectronPrinter[]>([]);
-  const [selectedPrinter, setSelectedPrinter] = useState<string>('');
-  const [silentPrint, setSilentPrint] = useState<boolean>(true);
+  const [selectedPrinter, setSelectedPrinter] = useState(() => {
+    try { return localStorage.getItem('pos_thermal_printer_name') || ''; } catch { return ''; }
+  });
+  const [silentPrint, setSilentPrint] = useState(() => {
+    try { return localStorage.getItem('pos_thermal_silent_print') !== 'false'; } catch { return true; }
+  });
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
   const electronApi = getElectronApi();
   const isDesktop = Boolean(electronApi?.isDesktop);
 
-  useEffect(() => {
-    try {
-      const savedPrinter = localStorage.getItem('pos_thermal_printer_name');
-      if (savedPrinter) setSelectedPrinter(savedPrinter);
-      const savedSilent = localStorage.getItem('pos_thermal_silent_print');
-      if (savedSilent !== null) setSilentPrint(savedSilent !== 'false');
-    } catch {
-      // ignore storage access errors
-    }
-  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -285,7 +279,7 @@ export default function ReceiptSlipModal({
                     {item.consoleName && <div className={styles.slipItemSub}>{item.consoleName}</div>}
                     {isPostpaid && (
                       <div style={{ fontSize: '0.74rem', color: 'var(--primary-accent)', marginTop: '0.2rem', fontWeight: 600 }}>
-                        ⏱️ Check-In Time: {timeStr} • Live Accrual • Pay at Checkout
+                        ⏱️ Check-In Time: {timeStr} • Staff start required • Pay at Checkout
                       </div>
                     )}
                   </div>

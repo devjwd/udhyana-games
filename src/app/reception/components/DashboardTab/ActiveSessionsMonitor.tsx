@@ -1,5 +1,6 @@
 'use client';
 
+import { inSetup } from '@/lib/sessionSetup';
 import { useState, useEffect } from 'react';
 import styles from '../../page.module.css';
 import { Session } from '../../types';
@@ -95,6 +96,7 @@ function SessionCard({
   };
 
   const isPaused = session.status === 'PAUSED';
+  const setup = inSetup(session);
   const isTimeUp = !isPostpaid && remainingSeconds <= 0 && !isPaused;
   const isEndingSoon = !isPostpaid && remainingSeconds > 0 && remainingSeconds <= 900 && !isPaused; // 15 mins
 
@@ -102,7 +104,7 @@ function SessionCard({
   let statusClass = styles.statusActive;
 
   if (isPaused) {
-    statusText = 'Paused';
+    statusText = setup ? 'Setting up' : 'Paused';
     statusClass = styles.statusPaused;
   } else if (isPostpaid) {
     statusText = 'Open Session';
@@ -138,7 +140,9 @@ function SessionCard({
         {session.user?.phone && <div className={styles.sessionPlayerContact}>{session.user.phone}</div>}
       </div>
 
-      {isPostpaid ? (
+      {setup ? (
+        <div className={styles.timerDisplay}>{isPostpaid ? '00:00:00' : formatTime(remainingSeconds)}<div style={{fontSize:'0.8rem'}}>Timer not started</div></div>
+      ) : isPostpaid ? (
         /* Postpaid Open Session Count-Up Display */
         <div className={styles.timerDisplay} style={{ background: 'rgba(193, 255, 28, 0.06)', borderColor: 'rgba(193, 255, 28, 0.25)' }}>
           <div style={{ color: 'var(--primary-accent)', letterSpacing: '0.05em' }}>
@@ -178,7 +182,7 @@ function SessionCard({
           className={`${styles.actionBtn} ${styles.actionBtnWarning}`}
           onClick={() => onTogglePause(session)}
         >
-          {isPaused ? 'Resume' : 'Pause'}
+          {setup ? 'Start timer' : isPaused ? 'Resume' : 'Pause'}
         </button>
 
         <button
@@ -189,7 +193,7 @@ function SessionCard({
           Transfer
         </button>
 
-        {isPostpaid ? (
+        {setup ? null : isPostpaid ? (
           <button
             type="button"
             className={`${styles.actionBtn} ${styles.actionBtnPrimary}`}

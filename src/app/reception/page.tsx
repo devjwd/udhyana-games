@@ -1,5 +1,7 @@
 'use client';
 
+import { createScreenController } from '../../../electron/screen-mode';
+import { inSetup } from '@/lib/sessionSetup';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { Toaster, toast } from 'react-hot-toast';
@@ -115,6 +117,14 @@ export default function ReceptionPortal() {
     { id: '10800', name: `3 Hours (PKR ${baseRate * 3})`, seconds: 10800, price: baseRate * 3 },
   ];
 
+  const [applyScreen] = useState(() => createScreenController(async (stationId: string, action: string) => {
+    const result = await fetch('/api/tv/control', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stationId, action }),
+    });
+    return result.json();
+  }));
+
   // Data Fetching
   const fetchLiveDashboardData = useCallback(async () => {
     try {
@@ -128,6 +138,11 @@ export default function ReceptionPortal() {
 
       setUpcomingBookings(bookings as unknown as UpcomingBooking[]);
       setDbSessions(activeSess as unknown as Session[]);
+      void fetch('/api/tv/control', { cache: 'no-store' }).then(r => r.json()).then(({configs}) => {
+        for (const tv of configs || []) {
+          void applyScreen(tv, activeSess.find(s => s.consoleId === tv.stationId));
+        }
+      }).catch(error => console.warn('TV configuration unavailable', error));
       setRecentSales(sales as unknown as Sale[]);
       setDbWaitlist(wl as unknown as WaitlistEntry[]);
       setShiftSummary(shift as unknown as ShiftSummary);
@@ -153,7 +168,7 @@ export default function ReceptionPortal() {
     } catch (err: unknown) {
       console.error('Failed to fetch dashboard data:', err);
     }
-  }, []);
+  }, [applyScreen]);
 
   // Initial Load & Polling Interval (15 seconds)
   useEffect(() => {
@@ -185,7 +200,7 @@ export default function ReceptionPortal() {
 
     if (isStaff) {
       loadCatalog();
-      const interval = setInterval(fetchLiveDashboardData, 15000);
+      const interval = setInterval(fetchLiveDashboardData, 5000);
       return () => clearInterval(interval);
     }
   }, [isStaff, fetchLiveDashboardData]);
@@ -448,9 +463,9 @@ export default function ReceptionPortal() {
       const finalPaid = res && 'totalAmount' in res ? res.totalAmount : totalAmount;
       const pointsMsg = res && 'pointsRedeemed' in res && res.pointsRedeemed > 0 ? ` (used ${res.pointsRedeemed} XP)` : '';
       const successMsg = hasPostpaid && totalAmount === 0
-        ? `Open session started! Slip generated. (Payment due on exit)`
+        ? `Station assigned. Start the timer when ready. Slip generated. (Payment due on exit)`
         : hasPostpaid
-          ? `Payment of PKR ${finalPaid}${pointsMsg} completed & Open session started!${waitlistNotice}`
+          ? `Payment of PKR ${finalPaid}${pointsMsg} completed · Start the timer when ready.${waitlistNotice}`
           : `Payment of PKR ${finalPaid}${pointsMsg} completed via ${paymentMethod.toUpperCase()}!${waitlistNotice}`;
 
       toast.success(successMsg, { id: 'checkout' });
@@ -567,8 +582,9 @@ export default function ReceptionPortal() {
 
     try {
       if (s.status === 'PAUSED') {
-        await resumeGameSession(s.id, rem);
-        toast.success(`Session resumed on ${s.console.hardwareTitle}`);
+        const result = await resumeGameSession(s.id, rem);
+        if (result.error) { toast.error(result.error); await fetchLiveDashboardData(); return; }
+        toast.success((inSetup(s) ? 'Timer started on ' : 'Session resumed on ') + s.console.hardwareTitle);
       } else {
         await pauseGameSession(s.id, rem);
         toast.success(`Session paused on ${s.console.hardwareTitle} (${Math.round(rem / 60)}m frozen)`);

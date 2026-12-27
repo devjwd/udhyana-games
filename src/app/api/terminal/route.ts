@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { inSetup, setupHold, startClock } from '../../../lib/sessionSetup';
 import {
   recordLoyaltyTransaction,
   getLoyaltyRates,
@@ -307,7 +308,7 @@ export async function POST(req: NextRequest) {
         if (!claimed.count) throw new TerminalConflict('Queue entry already assigned.');
         const session = await tx.gameSession.create({
           data: { clientRef: mutationId, consoleId, guestName: first.name, startTime: now,
-            endTime: new Date(now.getTime() + 86400000), status: 'ACTIVE', billingType: 'POSTPAID' },
+            endTime: new Date(now.getTime() + 86400000), ...setupHold(now, new Date(now.getTime() + 86400000)), billingType: 'POSTPAID' },
         });
         return session;
       });
@@ -342,6 +343,7 @@ export async function POST(req: NextRequest) {
       const order = await prisma.$transaction(async tx => {
         const s = await tx.gameSession.findUnique({ where: { id: sessionId }, include: { console: true } });
         if (!s || !['ACTIVE','PAUSED'].includes(s.status)) throw new TerminalConflict('Session already closed.');
+        if (inSetup(s)) throw new TerminalConflict('Start the timer before checkout.');
         const now = new Date();
         const ms = (s.pausedAt || now).getTime() - s.startTime.getTime() - s.pausedMs;
         const items = (s.addons as Array<{name:string;price:number;quantity:number;type:string}>).map(({name,price,quantity,type})=>({name,price,quantity,type}));
@@ -455,7 +457,7 @@ export async function POST(req: NextRequest) {
             guestName,
             startTime: now,
             endTime: endsAt,
-            status: 'ACTIVE',
+            ...setupHold(now, endsAt),
           },
         });
         const points = Math.floor(totalAmount / spendPerPoint);
@@ -655,9 +657,9 @@ export async function POST(req: NextRequest) {
               extraControllers: Number(s.extraControllers)||0, gameTitle:String(s.gameTitle||'').slice(0,100),
               startTime: soldAt,
               endTime,
-              status: endTime <= now ? 'COMPLETED' : 'ACTIVE',
-              checkedOutAt: endTime <= now ? endTime : null,
-              pausedRemainingSeconds: 0,
+              ...setupHold(soldAt, endTime),
+
+
             },
           });
           createdSessions.push({ id: newSession.id, consoleId: newSession.consoleId, endTime });
@@ -844,21 +846,22 @@ export async function POST(req: NextRequest) {
         where: {
           OR: [
             ...(sessionId ? [{ id: sessionId }] : []),
-            ...(consoleId ? [{ consoleId, status: 'PAUSED' }] : []),
+            ...(!sessionId && body.sessionRef ? [{ clientRef: String(body.sessionRef) }] : []),
+            ...(!sessionId && !body.sessionRef && consoleId ? [{ consoleId, status: 'PAUSED' }] : []),
           ],
         },
       });
 
       if (!session || session.status!=='PAUSED') throw new TerminalConflict('Session changed.');
 
-      const secToUse = session.pausedRemainingSeconds && session.pausedRemainingSeconds > 0 ? session.pausedRemainingSeconds : 60;
-      const newEndTime = new Date(Date.now() + secToUse * 1000);
+      const clock = startClock(session, desk && body.occurredAt && inSetup(session) ? operationTime(body.occurredAt) : new Date());
+      const newEndTime = clock.endTime;
 
-      await prisma.gameSession.update({
-        where: { id: session.id,status:'PAUSED' },
-        data: { status: 'ACTIVE', pausedAt:null, pausedMs:{increment:session.pausedAt?Math.max(0,Date.now()-session.pausedAt.getTime()):0}, endTime: newEndTime, pausedRemainingSeconds: 0 },
+      const changed = await prisma.gameSession.updateMany({
+        where: { id: session.id, status:'PAUSED', pausedAt:session.pausedAt, pausedRemainingSeconds:session.pausedRemainingSeconds },
+        data: clock,
       });
-
+      if (!changed.count) throw new TerminalConflict('Session changed. Refresh the station.');
       return NextResponse.json({ success: true, sessionId: session.id, newEndTime: newEndTime.toISOString() });
     }
 
@@ -972,7 +975,7 @@ export async function POST(req: NextRequest) {
           userId: userId || null,
           startTime: now,
           endTime: openEndTime,
-          status: 'ACTIVE',
+          ...setupHold(now, openEndTime),
           billingType: 'POSTPAID',
           extraControllers: Number(extraControllers) || 0,
         },
@@ -1004,7 +1007,7 @@ export async function POST(req: NextRequest) {
       });
 
       if (!session || session.billingType !== 'POSTPAID' || now < session.startTime) throw new TerminalConflict('Postpaid session not found or settlement time is invalid.');
-
+      if (inSetup(session)) throw new TerminalConflict('Start the timer before checkout.');
       const grandTotal = parseFloat(String(totalAmount)) || 0;
 
       const result = await prisma.$transaction(async (tx) => {

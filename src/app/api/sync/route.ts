@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { inSetup, setupHold, startClock } from '../../../lib/sessionSetup';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import {
@@ -110,7 +111,7 @@ export async function POST(req: NextRequest) {
               guestName: guestName || null,
               startTime: new Date(startTime),
               endTime: new Date(endTime),
-              status: 'ACTIVE',
+              ...setupHold(new Date(startTime), new Date(endTime)),
               billingType: billingType || 'PREPAID',
               extraControllers: Number(extraControllers) || 0,
             },
@@ -186,7 +187,7 @@ export async function POST(req: NextRequest) {
             guestName: guestName || null,
             startTime: now,
             endTime: openEndTime,
-            status: 'ACTIVE',
+            ...setupHold(now, openEndTime),
             billingType: 'POSTPAID',
             extraControllers: Number(extraControllers) || 0,
           },
@@ -207,7 +208,7 @@ export async function POST(req: NextRequest) {
             }
           }
           const session = await tx.gameSession.findUnique({ where: { id: sessionId } });
-          if (!session || session.billingType !== 'POSTPAID' || !['ACTIVE', 'PAUSED'].includes(session.status)) {
+          if (!session || inSetup(session) || session.billingType !== 'POSTPAID' || !['ACTIVE', 'PAUSED'].includes(session.status)) {
             return NextResponse.json({ success: false, error: 'Session cannot be settled. Review its current status.' }, { status: 409 });
           }
           const now = new Date();
@@ -359,7 +360,7 @@ export async function POST(req: NextRequest) {
         }
         const pausedRemainingSeconds = Math.max(1, Number(remainingSeconds) || Math.floor((session.endTime.getTime() - Date.now()) / 1000));
         const updated = await prisma.gameSession.update({
-          where: { id: session.id },
+          where: { id: session.id, status: 'ACTIVE' },
           data: { status: 'PAUSED', pausedRemainingSeconds },
         });
         return NextResponse.json({ success: true, mutationId, session: updated });
@@ -371,23 +372,18 @@ export async function POST(req: NextRequest) {
           where: {
             OR: [
               ...(sessionId ? [{ id: String(sessionId) }] : []),
-              ...(consoleId ? [{ consoleId: String(consoleId), status: 'PAUSED' }] : []),
+              ...(!sessionId && consoleId ? [{ consoleId: String(consoleId), status: 'PAUSED' }] : []),
             ],
           },
         });
-        if (!session) {
+        if (!session || session.status !== 'PAUSED') {
           return NextResponse.json({ success: false, error: 'Paused session not found to resume.' }, { status: 404 });
         }
-        const remainingSeconds = session.pausedRemainingSeconds && session.pausedRemainingSeconds > 0
-          ? session.pausedRemainingSeconds
-          : 60;
+
         const updated = await prisma.gameSession.update({
-          where: { id: session.id },
-          data: {
-            status: 'ACTIVE',
-            endTime: new Date(Date.now() + remainingSeconds * 1000),
-            pausedRemainingSeconds: 0,
-          },
+          where: { id: session.id, status: 'PAUSED', pausedAt: session.pausedAt },
+          data: startClock(session, new Date()),
+
         });
         return NextResponse.json({ success: true, mutationId, session: updated });
       }

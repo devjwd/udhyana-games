@@ -1,5 +1,6 @@
 'use server';
 
+import { inSetup, setupHold, startClock } from '@/lib/sessionSetup';
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache';
 import bcrypt from 'bcryptjs';
 import prisma from '@/lib/prisma';
@@ -809,8 +810,6 @@ export async function registerOnlineUser(data: {
   }
 }
 
-
-
 export async function getAllUsersWithRoles() {
   await requireAdminAuth();
   return await prisma.user.findMany({
@@ -1373,7 +1372,7 @@ export async function getActiveSessions() {
   try {
     const staleSessions = await prisma.gameSession.findMany({
       where: {
-        status: { in: ['ACTIVE', 'PAUSED'] },
+        status: 'ACTIVE',
         billingType: { not: 'POSTPAID' },
         endTime: { lt: staleThreshold }
       }
@@ -1414,6 +1413,7 @@ export async function startPostpaidSession(
           consoleId,
           status: { in: ['ACTIVE', 'PAUSED'] },
           OR: [
+            { status: 'PAUSED' },
             { billingType: 'POSTPAID' },
             { endTime: { gt: now } }
           ]
@@ -1465,7 +1465,7 @@ export async function startPostpaidSession(
         userId: resolvedUserId || null,
         startTime: now,
         endTime: openEndTime,
-        status: 'ACTIVE',
+        ...setupHold(now, openEndTime),
         billingType: 'POSTPAID',
         extraControllers: extraControllers || 0
       },
@@ -1503,7 +1503,7 @@ export async function settleAndEndPostpaidSession(
     if (!session || (session.status !== 'ACTIVE' && session.status !== 'PAUSED')) {
       return { error: 'Active session not found or already completed.' };
     }
-
+    if (inSetup(session)) return { error: 'Start the timer before checkout.' };
     const now = new Date();
     const startTime = session.startTime;
 
@@ -1762,7 +1762,7 @@ export async function endAllExpiredSessions() {
   const now = new Date();
   const expiredSessions = await prisma.gameSession.findMany({
     where: {
-      status: { in: ['ACTIVE', 'PAUSED'] },
+      status: 'ACTIVE',
       billingType: { not: 'POSTPAID' },
       endTime: { lte: now }
     }
@@ -1876,7 +1876,7 @@ export async function processPosCheckout(
             where: {
               consoleId: { in: consoleIds },
               status: { in: ['ACTIVE', 'PAUSED'] },
-              endTime: { gt: now }
+              OR: [{ status: 'PAUSED' }, { billingType: 'POSTPAID' }, { endTime: { gt: now } }]
             },
             select: { consoleId: true, endTime: true }
           }),
@@ -1906,7 +1906,7 @@ export async function processPosCheckout(
         await tx.gameSession.updateMany({
           where: {
             consoleId: { in: consoleIds },
-            status: { in: ['ACTIVE', 'PAUSED'] },
+            status: 'ACTIVE',
             billingType: { not: 'POSTPAID' },
             endTime: { lte: now }
           },
@@ -2055,7 +2055,7 @@ export async function processPosCheckout(
               consoleId: item.consoleId,
               startTime: now,
               endTime: endTime,
-              status: 'ACTIVE' as const,
+              ...setupHold(now, endTime),
               billingType: isPostpaid ? 'POSTPAID' : 'PREPAID',
               extraControllers: item.extraControllers || 0
             };
@@ -2117,7 +2117,7 @@ export async function startSessionFromWaitlist(
         where: {
           consoleId,
           status: { in: ['ACTIVE', 'PAUSED'] },
-          endTime: { gt: now }
+          OR: [{ status: 'PAUSED' }, { billingType: 'POSTPAID' }, { endTime: { gt: now } }]
         },
         include: { console: true }
       }),
@@ -2185,7 +2185,7 @@ export async function startSessionFromWaitlist(
       await tx.gameSession.updateMany({
         where: {
           consoleId,
-          status: { in: ['ACTIVE', 'PAUSED'] },
+          status: 'ACTIVE',
           endTime: { lte: now }
         },
         data: {
@@ -2201,7 +2201,7 @@ export async function startSessionFromWaitlist(
           userId: userId || null,
           guestName,
           endTime,
-          status: 'ACTIVE'
+          startTime: now, ...setupHold(now, endTime)
         },
         include: { console: true }
       });
@@ -2750,7 +2750,7 @@ export async function checkInOnlineBooking(bookingId: string, paymentMethod: str
 
   const [activeSession, overlappingBooking] = await Promise.all([
     prisma.gameSession.findFirst({
-      where: { consoleId: booking.consoleId, status: { in: ['ACTIVE', 'PAUSED'] }, endTime: { gt: now } }
+      where: { consoleId: booking.consoleId, status: { in: ['ACTIVE', 'PAUSED'] }, OR: [{ status: 'PAUSED' }, { billingType: 'POSTPAID' }, { endTime: { gt: now } }] }
     }),
     prisma.booking.findFirst({
       where: {
@@ -2779,7 +2779,7 @@ export async function checkInOnlineBooking(bookingId: string, paymentMethod: str
     await tx.gameSession.updateMany({
       where: {
         consoleId: booking.consoleId,
-        status: { in: ['ACTIVE', 'PAUSED'] },
+        status: 'ACTIVE',
         endTime: { lte: now }
       },
       data: {
@@ -2814,7 +2814,7 @@ export async function checkInOnlineBooking(bookingId: string, paymentMethod: str
         consoleId: booking.consoleId,
         startTime: now,
         endTime: sessionEndTime,
-        status: 'ACTIVE'
+        ...setupHold(now, sessionEndTime)
       }
     });
 
@@ -2868,7 +2868,7 @@ export async function transferGameSession(sessionId: string, newConsoleId: strin
       where: {
         consoleId: newConsoleId,
         status: { in: ['ACTIVE', 'PAUSED'] },
-        endTime: { gt: now }
+        OR: [{ status: 'PAUSED' }, { billingType: 'POSTPAID' }, { endTime: { gt: now } }]
       }
     }),
     prisma.booking.findFirst({
@@ -2933,19 +2933,16 @@ export async function resumeGameSession(sessionId: string, remainingSeconds?: nu
 
   const session = await prisma.gameSession.findUnique({ where: { id: sessionId } });
   if (!session) return { error: 'Session not found.' };
-
+  if (session.status !== 'PAUSED') return { error: 'Timer is already running or closed.' };
   const secToUse = (session.pausedRemainingSeconds && session.pausedRemainingSeconds > 0)
     ? session.pausedRemainingSeconds
     : (remainingSeconds && remainingSeconds > 0 ? remainingSeconds : 60);
 
-  const newEndTime = new Date(Date.now() + secToUse * 1000);
+
   const updated = await prisma.gameSession.update({
-    where: { id: sessionId },
-    data: {
-      status: 'ACTIVE',
-      endTime: newEndTime,
-      pausedRemainingSeconds: 0
-    }
+    where: { id: sessionId, status: 'PAUSED', pausedAt: session.pausedAt, pausedRemainingSeconds: session.pausedRemainingSeconds },
+    data: startClock({ ...session, pausedRemainingSeconds: secToUse }, new Date())
+
   });
 
   revalidatePath('/reception');
@@ -3200,7 +3197,7 @@ export async function getPublicConsoleOccupiedIds() {
   const activeSessions = await prisma.gameSession.findMany({
     where: {
       status: { in: ['ACTIVE', 'PAUSED'] },
-      endTime: { gt: now }
+      OR: [{ status: 'PAUSED' }, { billingType: 'POSTPAID' }, { endTime: { gt: now } }]
     },
     select: { consoleId: true }
   });
@@ -3491,7 +3488,9 @@ export async function getLiveStationDisplayData(): Promise<LiveStationBoardRespo
       totalEndingSoon++;
     }
 
-    if (!isPostpaid && remainingSeconds > 0) {
+    if (inSetup(active)) elapsedSeconds = 0;
+
+    if (!isPaused && !isPostpaid && remainingSeconds > 0) {
       if (minRemainingSeconds === null || remainingSeconds < minRemainingSeconds) {
         minRemainingSeconds = remainingSeconds;
         nextAvailableStationTitle = consoleStation.hardwareTitle;

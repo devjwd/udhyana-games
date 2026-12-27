@@ -59,7 +59,7 @@ describe('staff phone queue', () => {
     const response = await request({ action: 'WAITLIST_START', id: 'first', consoleId: 'ps5', mutationId: 'm3' });
     expect(response.status).toBe(200);
     expect(db.gameSession.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ guestName: 'Aman', billingType: 'POSTPAID', clientRef: 'm3' }),
+      data: expect.objectContaining({ guestName: 'Aman', billingType: 'POSTPAID', clientRef: 'm3', status: 'PAUSED', pausedRemainingSeconds: 86400 }),
     }));
   });
 
@@ -82,5 +82,28 @@ describe('staff phone queue', () => {
     expect(db.order.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ totalAmount: 400 }),
     }));
+  });
+});
+
+describe('staff timer controls', () => {
+  const startTime = new Date('2026-01-01T10:00:00Z');
+  const held = { id:'session', consoleId:'ps5', billingType:'POSTPAID', status:'PAUSED', startTime, pausedAt:startTime, pausedMs:0, pausedRemainingSeconds:86400 };
+  it('blocks checkout and anonymous starts during setup', async () => {
+    db.gameSession.findUnique.mockResolvedValue(held);
+    expect((await request({ action:'TAB_SETTLE',sessionId:'session',mutationId:'sale',paymentMethod:'cash' })).status).toBe(409);
+    expect((await request({ action:'RESUME',sessionId:'session' },false)).status).toBe(401);
+    expect(db.order.create).not.toHaveBeenCalled();
+  });
+  it('starts postpaid billing at confirmation and rejects a simultaneous second start', async () => {
+    db.gameSession.findFirst.mockResolvedValue(held);
+    db.gameSession.updateMany.mockResolvedValueOnce({count:1}).mockResolvedValueOnce({count:0});
+    const action = { action:'RESUME', sessionId:'session' };
+    const before = Date.now();
+    expect((await request(action)).status).toBe(200);
+    const {data,where} = db.gameSession.updateMany.mock.calls[0][0];
+    expect(where.status).toBe('PAUSED');
+    expect(data.startTime.getTime()).toBeGreaterThanOrEqual(before);
+    expect(data.pausedAt).toBeNull();
+    expect((await request(action)).status).toBe(409);
   });
 });

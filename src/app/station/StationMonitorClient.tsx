@@ -266,8 +266,8 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
           setLocalSeconds(sess.remainingSeconds);
 
           if (sess.id) {
-            if (lastSessionIdRef.current !== sess.id) {
-              lastSessionIdRef.current = sess.id;
+            if (lastSessionIdRef.current !== (sess.setup ? 'setup:' + sess.id : sess.id)) {
+              lastSessionIdRef.current = sess.setup ? 'setup:' + sess.id : sess.id;
               hasChimedWarningRef.current = false;
               hasChimedExpiredRef.current = false;
               if (sess.status === 'ACTIVE' || sess.status === 'ENDING_SOON') {
@@ -277,7 +277,7 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
             }
 
             if (
-              sess.billingType === 'PREPAID' &&
+              sess.status !== 'PAUSED' && sess.billingType === 'PREPAID' &&
               sess.remainingSeconds <= STATION_CONFIG.WARNING_THRESHOLD_SECONDS &&
               sess.remainingSeconds > 0 &&
               !hasChimedWarningRef.current
@@ -288,7 +288,7 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
             }
 
             if (
-              sess.billingType === 'PREPAID' &&
+              sess.status !== 'PAUSED' && sess.billingType === 'PREPAID' &&
               (sess.status === 'EXPIRED' || sess.remainingSeconds <= 0) &&
               !hasChimedExpiredRef.current
             ) {
@@ -331,11 +331,11 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
     } catch {
       // Graceful offline fallback
     }
-  }, [stationId, triggerSoftWarningFlash, wakeScreen]);
+  }, [stationId, triggerSoftWarningFlash, wakeScreen, cleanStationName]);
 
   const handleCloseVideo = useCallback(async () => {
     setRemoteVideo(null);
-  }, [stationId]);
+  }, []);
 
   // Polling interval
   useEffect(() => {
@@ -449,7 +449,7 @@ export default function StationMonitorClient({ initialStationId }: { initialStat
     digitsClass = styles.digitsActive;
     capsuleClass = styles.capsulePaused;
     barClass = styles.barWarning;
-    statusText = STATION_CONFIG.LABELS.PAUSED;
+    statusText = sessionData.setup ? 'Setting up · Timer not started' : STATION_CONFIG.LABELS.PAUSED;
   } else if (isIdle) {
     digitsClass = styles.digitsIdle;
     capsuleClass = styles.capsuleIdle;

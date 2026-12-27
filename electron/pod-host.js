@@ -79,7 +79,7 @@ async function start(root, readState, port=47831, bind='0.0.0.0'){
         const state=readState(),c=state?.consoles?.find(c=>c.id===d.id);
         if(!c)return reply(409);
         const s=state.activeSessions?.[d.id];
-        const session=s?{start:s.startTime,end:s.endTime,open:s.billingType==='POSTPAID',paused:s.isPaused,remaining:s.pausedRemainingMs,pausedAt:s.pausedAt,pausedMs:s.pausedMs,player:String(s.playerName||'Walk-in').slice(0,45)}:null;
+        const session=s?{setup:!!s.setup,start:s.startTime,end:s.endTime,open:s.billingType==='POSTPAID',paused:s.isPaused,remaining:s.pausedRemainingMs,pausedAt:s.pausedAt,pausedMs:s.pausedMs,player:String(s.playerName||'Walk-in').slice(0,45)}:null;
         return reply(200,{now:Date.now(),station:{name:c.name,type:c.type,rate:c.rate??state.baseRate,games:c.games?.slice(0,6)},session,plan});
       }
       const asset=plan?.files.find(f=>req.url==='/media/'+f.file);
