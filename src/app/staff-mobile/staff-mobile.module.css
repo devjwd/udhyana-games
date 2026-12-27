@@ -78,7 +78,7 @@
 .shortcuts {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
 .shortcuts button {justify-content:center;min-height:52px;padding:9px 6px;border-color:#384654;font-size:15px}
 .shortcuts svg {width:21px;height:21px;flex:none;fill:none;stroke:#d6ff01;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.shortcuts button:last-child {grid-column:1/-1}
+.shortcuts button {overflow-wrap:anywhere}
 .shortcuts b {color:#d6ff01;background:#303e22;border-radius:8px;padding:2px 9px}
 @media(max-width:385px){
   .station {grid-template-columns:minmax(0,1fr) auto;gap:8px}

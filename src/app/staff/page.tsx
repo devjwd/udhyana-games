@@ -1,4 +1,5 @@
 'use client';
+import StationScreens from '@/components/StationScreens';
 
 import { inSetup } from '@/lib/sessionSetup';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -978,6 +979,7 @@ export default function MobileStaffPortal() {
             ======================================================== */}
         {activeTab === 'settings' && (
           <div className={styles.settingsContainer}>
+            <StationScreens stations={consoles} />
             <div className={styles.formCard}>
               <h2 style={{ fontSize: '15px', fontWeight: 800, margin: '0 0 4px 0' }}>
                 Reception PC Connection (Offline Hub)

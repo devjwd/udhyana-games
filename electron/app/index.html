@@ -640,12 +640,29 @@
       <!-- View: Smart TV Network Control & Diagnostics -->
       <section class="view-panel" id="view-tv-control">
         <div class="tv-control-container">
-          <!-- Notification banner -->
-          <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 12px 16px; font-size: 0.8rem; color: #fde68a; display: flex; align-items: center; gap: 10px;">
-            <span style="font-size: 1.1rem;">ℹ️</span>
-            <div><strong>First-Time Pairing:</strong> When sending your first command to an LG TV, look at the TV screen and click <strong>[Accept]</strong> using your LG remote control!</div>
+          <div class="tv-toolbar">
+            <div><h3>Station TVs <span id="tv-link" class="tv-link">Connecting…</span></h3><p>Keep reception open to control TVs from staff phones and the web.</p></div>
+            <button class="btn btn-primary" id="tv-add" type="button">＋ Configure TV</button>
           </div>
-
+          <dialog id="tv-editor" aria-labelledby="tv-heading">
+            <form id="tv-form">
+              <div class="tv-toolbar"><h2 id="tv-heading">Add a TV</h2><button type="button" class="btn btn-subtle" id="tv-cancel">Cancel</button></div>
+              <div class="tv-fields">
+                <label>Station<select required id="tv-station"></select></label>
+                <label>TV brand<select id="tv-brand"><option value="LG">LG webOS</option><option value="SONY">Sony BRAVIA</option></select></label>
+                <label>TV Wi-Fi IP address<input id="tv-ip" required maxlength="15" placeholder="192.168.1.30" autocomplete="off"></label>
+                <label>Console input<select id="tv-input"><option value="HDMI_1">HDMI 1</option><option value="HDMI_2">HDMI 2</option><option value="HDMI_3">HDMI 3</option><option value="HDMI_4">HDMI 4</option></select></label>
+              </div>
+              <div id="tv-lg">
+                <label>Wi-Fi MAC address · optional for Wake-on-LAN<input id="tv-mac" maxlength="17" placeholder="20:3D:BD:99:DE:FA"></label>
+                <label class="tv-check"><input type="checkbox" id="tv-auto" checked>Switch to HDMI on assignment and blank the screen when idle</label>
+              </div>
+              <label id="tv-sony" hidden>Sony IP control pre-shared key<input id="tv-key" type="password" maxlength="100" autocomplete="new-password"></label>
+              <p id="tv-help"></p>
+              <div id="tv-result" role="status" aria-live="polite"></div>
+              <div class="tv-toolbar"><button type="button" class="btn btn-subtle" id="tv-test">Test connection</button><button type="submit" class="btn btn-primary" id="tv-save">Save TV</button></div>
+            </form>
+          </dialog>
           <!-- TV Cards Grid -->
           <div class="tv-control-grid" id="tv-control-grid">
             <!-- Populated dynamically by app.js -->
@@ -662,7 +679,7 @@
             <div class="tv-console-logs" id="tv-console-logs">
               <div class="tv-log-entry tv-log-info">
                 <span class="tv-log-time">[Ready]</span>
-                <span>Smart TV Control Engine initialized offline. Connected to local database.</span>
+                <span>Local controls ready.</span>
               </div>
             </div>
           </div>

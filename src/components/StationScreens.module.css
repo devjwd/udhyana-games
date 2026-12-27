@@ -1,0 +1,30 @@
+.panel {display:grid;gap:16px;min-width:0;color:#f5f7fa;font-size:14px;line-height:1.45;container-type:inline-size}
+.panel .top,.panel .actions,.panel .message {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.panel .top {justify-content:space-between}
+.panel h2 {font-size:21px;margin:0 0 4px;color:white}
+.link,.mode,.meta,.panel p {font-size:13px;color:#aabaca;letter-spacing:0}
+.link {color:#ffc270}
+.link::before {content:'';display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;margin-right:7px}
+.link[data-online=true],.result {color:#bcf271}
+.mode {padding:4px 10px;background:#24303b;border-radius:16px}
+.grid,.fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr));gap:14px;align-items:start}
+.fields {grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+.panel .card,.form,.note {border:1px solid #303c49;border-radius:15px;background:#10171f;padding:16px;display:grid;gap:12px;min-width:0;margin:0}
+.panel strong {font-size:18px;overflow-wrap:anywhere}
+.panel .meta {margin-top:-7px;overflow-wrap:anywhere}
+.panel .card button,.panel .form button,.panel .top button,.panel .note button {background:#1b2631;border:1px solid #384856;color:#f2f7ff;border-radius:9px;min-height:44px;padding:9px 13px;font:inherit;font-weight:600;cursor:pointer}
+.panel .top button.primary,.panel .form button.primary {background:#d6ff01;color:#131a08;border-color:#d6ff01}
+.panel .actions button {flex:1 1 125px}
+.panel button:disabled {opacity:.5;cursor:default}
+.panel button:enabled:hover {border-color:#c7fa31}
+.panel summary {padding:12px 0;cursor:pointer;border-top:1px solid #2b3842;color:#b7c7d8;font-weight:600}
+.panel details>div {margin-bottom:10px}
+.panel .form label {display:grid;gap:6px;text-transform:none;margin:0;color:#c8d4df;letter-spacing:0;font-size:14px}
+.panel .form .check {display:flex;align-items:center;gap:10px}
+.panel .form .check input {min-height:18px;width:18px;height:18px;accent-color:#d6ff01}
+.panel .form input,.panel .form select,.panel .message input {color:white;background:#080e15;border:1px solid #384856;min-height:44px;padding:10px;border-radius:8px;width:100%;min-width:0;font-size:16px}
+.message input {flex:1}
+.panel .error {color:#ffab99}
+.panel .note {color:#bdcad6}
+.panel p {margin:0}
+@container (max-width:360px){.panel .card {padding:12px}.panel .actions button{font-size:13px;flex-basis:110px}.panel .top button.primary{padding:9px}}

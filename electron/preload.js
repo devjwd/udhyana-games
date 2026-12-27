@@ -31,7 +31,9 @@ contextBridge.exposeInMainWorld('terminalAPI', {
 
 contextBridge.exposeInMainWorld('tvAPI', {
   getConfigs: () => ipcRenderer.invoke('tv:get-configs'),
-  saveConfigs: (configs) => ipcRenderer.invoke('tv:save-configs', configs),
+  status: () => ipcRenderer.invoke('tv:status'),
+  testStation: (params) => ipcRenderer.invoke('tv:test-station', params),
+  removeStation: (id) => ipcRenderer.invoke('tv:remove-station', id),
   saveStation: (params) => ipcRenderer.invoke('tv:save-station', params),
   controlTv: (payload) => ipcRenderer.invoke('tv:control', payload),
 });

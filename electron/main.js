@@ -1265,10 +1265,10 @@ function sendLocalLgCommand(ip, uri, payload = {}, timeoutMs = 7000) {
       }, timeoutMs);
 
       const lgtv = LGTV({
-        url: `ws://${ip}:3000`,
+        host: ip,
         timeout: timeoutMs,
         reconnect: false,
-        keyFile: LG_KEYS_PATH
+        keyFile: path.join(LOCAL_DB_DIR, 'tv-pairing', ip + '.key')
       });
 
       lgtv.on('error', (err) => {
@@ -1304,64 +1304,90 @@ function sendLocalLgCommand(ip, uri, payload = {}, timeoutMs = 7000) {
   });
 }
 
-handleReceptionIpc('tv:get-configs', () => {
-  return getLocalTvConfigs();
-});
-
-handleReceptionIpc('tv:save-configs', (event, newConfigs) => {
+const { safeStorage } = require('electron');
+const { configure, localAddress, sonyControl } = require('./tv-network');
+function prepareTv(input, configs) {
+  const stations = getReceptionSection('appState', {})?.consoles || readLocalTerminalState()?.consoles || [];
+  return configure(input, configs, stations, key => safeStorage.encryptString(key).toString('base64'));
+}
+function sonyKey(tv) {
+  return tv.protectedKey ? safeStorage.decryptString(Buffer.from(tv.protectedKey, 'base64')) : tv.psk;
+}
+const publicScreens = () => getLocalTvConfigs().map(tv => ({
+  stationId:tv.stationId, stationName:tv.stationName, ip:tv.ip, mac:tv.mac,
+  tvBrand:tv.tvBrand, enabled:tv.enabled, hdmiInput:tv.hdmiInput
+}));
+handleReceptionIpc('tv:get-configs', publicScreens);
+handleReceptionIpc('tv:test-station', async (_event, input) => {
   try {
-    setReceptionSection('tvConfigs', newConfigs);
-    return { success: true, configs: newConfigs };
-  } catch (err) {
-    return { success: false, message: err.message };
-  }
+    const tv = prepareTv(input, getLocalTvConfigs());
+    if (tv.tvBrand === 'SONY') return await sonyControl(tv, 'test', sonyKey(tv));
+    return await sendLocalLgCommand(tv.ip, 'ssap://audio/getVolume', {}, 35000);
+  } catch (error) { return { success:false, message:error.message }; }
 });
-
-handleReceptionIpc('tv:save-station', (event, { stationId, ip, mac, tvBrand, hdmiInput, psk }) => {
+function storeTv(input) {
   try {
-    const configs = getLocalTvConfigs();
-    let matched = false;
-    const updated = configs.map((tv) => {
-      if (tv.stationId.toLowerCase() === stationId.toLowerCase()) {
-        matched = true;
-        return {
-          ...tv,
-          ip: ip !== undefined ? String(ip).trim() : tv.ip,
-          mac: mac !== undefined ? String(mac).trim() : tv.mac,
-          tvBrand: tvBrand || tv.tvBrand,
-          hdmiInput: hdmiInput || tv.hdmiInput,
-          psk: psk !== undefined ? String(psk) : tv.psk,
-        };
-      }
-      return tv;
-    });
-    if (!matched) {
-      updated.push({
-        stationId,
-        stationName: `Station ${stationId}`,
-        tvBrand: tvBrand || 'LG',
-        ip: ip ? String(ip).trim() : '',
-        mac: mac ? String(mac).trim() : '',
-        hdmiInput: hdmiInput || 'HDMI_1',
-        psk: psk ? String(psk) : '',
-        enabled: true,
-      });
+    const all = getLocalTvConfigs();
+    const tv = prepareTv(input, all);
+    const updated = all.filter(t => t.stationId !== tv.stationId).concat(tv);
+    if (!setReceptionSection('tvConfigs',updated)) throw Error('Unable to save TV settings.');
+    return {success:true};
+  } catch (error) { return {success:false,message:error.message}; }
+}
+handleReceptionIpc('tv:save-station', (_event,input) => storeTv(input));
+function unlinkTv(id) {
+  const updated = getLocalTvConfigs().filter(t => t.stationId !== id);
+  return {success:!!setReceptionSection('tvConfigs',updated)};
+}
+handleReceptionIpc('tv:remove-station', (_event,id) => unlinkTv(id));
+
+let lastTvContact = 0;
+let exchanging = false;
+const receipts = new Map();
+const tvEvents = new Map();
+handleReceptionIpc('tv:status', () => ({
+  online:Date.now()-lastTvContact<24000,
+  events:Array.from(tvEvents.values())
+}));
+async function executeTvJob(job) {
+  const {id,stationId,action,expectedIp} = job;
+  const current=getLocalTvConfigs().find(tv=>tv.stationId===stationId);
+  let result;
+  try {
+    if ((current?.ip || '')!==expectedIp) throw Error('Mapping changed');
+    if (action==='configure') {
+      if (job.config?.tvBrand!=='LG' || current?.tvBrand==='SONY') throw Error('Local pairing required');
+      result=storeTv({...job.config,stationId,editing:!!current});
+    } else if (action==='remove') result=unlinkTv(stationId);
+    else if (current && ['test','wake','switchHdmi','screenOff','screenOn','warning5Min','gallery','showPhoto','toast','turnOff'].includes(action)) {
+      result=await controlStationTv({stationId,action,message:action==='toast'?job.message:undefined});
     }
-    setReceptionSection('tvConfigs', updated);
-    return { success: true, message: `Network settings saved for ${stationId}`, configs: updated };
-  } catch (err) {
-    return { success: false, message: err.message };
-  }
-});
+  } catch(error) { console.warn('TV action failed',stationId,error.message); }
+  const success=!!result?.success;
+  const message=success ? (action==='configure'?'Settings saved':action==='remove'?'TV unlinked':action==='test'?'TV connected':'Command accepted by TV') :
+    (action==='configure'?'Check station, IP and duplicate assignments.':'Check TV power, Wi-Fi and pairing at reception.');
+  receipts.set(id,{id,success,message});
+  tvEvents.set(stationId,{id,stationId,action,success,message});
+}
+async function syncScreens() {
+  if (exchanging) return;
+  exchanging=true;
+  try {
+    const results=Array.from(receipts.values());
+    const response=await callTerminalApi('/api/tv/control',{method:'POST',body:JSON.stringify({action:'sync',configs:publicScreens(),results})});
+    if (!response.success || !Array.isArray(response.jobs)) return;
+    lastTvContact=Date.now();
+    for (const r of results) receipts.delete(r.id);
+    for (const job of response.jobs) void executeTvJob(job);
+  } catch { /* Local controls remain available without the server. */ }
+  finally { exchanging=false; }
+}
 
 async function controlStationTv({ stationId, action, message, hdmiPort }) {
-  const configs = getLocalTvConfigs();
-  const tv = configs.find(
-    (c) =>
-      c.stationId.toLowerCase() === stationId.toLowerCase()
-  );
-  if (!tv) return { success: false, message: `No TV found for station "${stationId}"` };
-
+  const tv = getLocalTvConfigs().find(c => c.stationId === stationId);
+  if (!tv || !localAddress(tv.ip)) return {success:false,message:'Check the TV network address.'};
+  if (tv.tvBrand === 'SONY') return sonyControl(tv, action, sonyKey(tv));
+  if (action === 'test') return sendLocalLgCommand(tv.ip, 'ssap://audio/getVolume', {}, 35000);
   if (action === 'wake') {
     return await wakeTvDevice(tv.mac);
   }
@@ -1447,6 +1473,8 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   ensureLocalDbFiles();
   startPodService();
+  void syncScreens();
+  setInterval(syncScreens,4000).unref();
   setInterval(() => refreshScreens(podSnapshot), 5000).unref();
   createWindow();
 

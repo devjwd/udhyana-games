@@ -1,4 +1,5 @@
 'use client';
+import StationScreens from '@/components/StationScreens';
 
 import { inSetup } from '@/lib/sessionSetup';
 import { useEffect, useRef, useState } from 'react';
@@ -72,7 +73,7 @@ export default function StaffMobile() {
     }
   }
   const [live, setLive] = useState<Live | null>(null);
-  const [view, setView] = useState<'home' | 'start' | 'session' | 'checkout' | 'bookings' | 'queue' | 'receipts' | 'tabs' | 'bills' | 'move' | 'extend' | 'items' | 'cafe'>('home');
+  const [view, setView] = useState<'home' | 'start' | 'session' | 'checkout' | 'bookings' | 'queue' | 'receipts' | 'tabs' | 'bills' | 'move' | 'extend' | 'items' | 'cafe' | 'screens'>('home');
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [queueName, setQueueName] = useState('');
@@ -178,7 +179,7 @@ export default function StaffMobile() {
   const cartTotal=Math.round(cart.reduce((n,x)=>n+x.price*x.quantity,0)*100)/100
   const payment=<><label>Payment method</label><div className={styles.choices}>{(['cash','card'] as const).map(m=><button key={m} className={method===m?styles.active:''} onClick={()=>setMethod(m)}>{m}</button>)}</div></>
   const nextFree=live?.activeSessions.filter(s=>s.billingType!=='POSTPAID'&&s.status==='ACTIVE').sort((a,b)=>remaining(a)-remaining(b))[0]
-  const title=({home:'',start:'Start session',session:stationName,checkout:'Collect payment',bills:'Checkout',queue:'Queue',receipts:'Receipts',tabs:'Active tabs',bookings:'Bookings',move:'Move station',extend:'Extend session',items:'Add-ons',cafe:'Café sale'})[view]
+  const title=({home:'',screens:'TV controls',start:'Set up station',session:stationName,checkout:'Collect payment',bills:'Checkout',queue:'Queue',receipts:'Receipts',tabs:'Active tabs',bookings:'Bookings',move:'Move station',extend:'Extend session',items:'Add-ons',cafe:'Café sale'})[view]
 
   if (status === 'loading') return <div className={styles.shell}>Loading staff access…</div>;
   if (status === 'unauthenticated' || !['ADMIN', 'RECEPTIONIST'].includes(auth?.user?.role || '')) return <div className={styles.shell}><header><Image src="/images/full_logo.png" alt="Udhyana Games" width={108} height={48} unoptimized /></header><main><h1>Staff sign in</h1><form onSubmit={login}><label>Email or staff username</label><input autoCapitalize="none" autoCorrect="off" value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required /><label>Password</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required /><button disabled={signingIn} className={styles.primary}>{signingIn ? 'Signing in…' : 'Sign in'}</button>{loginError && <p role="alert">{loginError}</p>}</form>{status === 'authenticated' && <button onClick={() => signOut({callbackUrl:'/staff-mobile'})}>Use another account</button>}</main></div>;
@@ -188,6 +189,7 @@ export default function StaffMobile() {
       {view!=='home'&&<div className={styles.pageHeading}><button className={styles.back} onClick={()=>setView(session&&['items','move','extend','checkout'].includes(view)?'session':'home')} aria-label="Back"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h1>{title}</h1></div>}
       {error && <p className={styles.error} role="alert">{error} <button onClick={() => refresh().catch(e => setError(e.message))}>Retry</button></p>}
       {!live && <p>Connecting to Reception…</p>}
+      {view === 'screens' && live && <StationScreens stations={live.consoles} />}
       {view === 'home' && live && <>
         {nextFree&&<button style={{color:remaining(nextFree)<=300?'#ffb865':'white'}} className={styles.hero} onClick={()=>{setSelected(nextFree.id);setView('session')}}><div><small>{remaining(nextFree)?'NEXT STATION FREE':'TIME UP · REVIEW'}</small><b>{live.consoles.find(c=>c.id===nextFree.consoleId)?.name}</b></div><strong>{time(remaining(nextFree))}</strong></button>}
         <div className={styles.stationHeading}>
@@ -205,7 +207,7 @@ export default function StaffMobile() {
           const seconds = timed ? remaining(s) : 0;
           const state = paused ? 'paused' : timed && seconds <= 300 ? 'ending' : s ? 'playing' : waiting ? 'waiting' : free ? 'free' : 'reserved';
           const label = inSetup(s) ? 'Setting up' : paused ? 'Paused' : timed ? (seconds ? time(seconds) + ' left' : 'Time up') : s ? 'Open tab' : waiting ? 'Needs approval' : free ? 'Available' : 'Reserved';
-          const action = s ? 'Open' : waiting ? 'Queue' : free ? 'Start' : 'Booked';
+          const action = s ? 'Open' : waiting ? 'Queue' : free ? 'Set up' : 'Booked';
           return <div className={styles.station} key={c.id} data-state={state}>
             <span className={styles.device}>
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -232,6 +234,7 @@ export default function StaffMobile() {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h14v7a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 6h2a3 3 0 0 1 0 6h-2M3 21h15"/></svg>Café sale
           </button>
           <button onClick={()=>setView('queue')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>Add to queue</button>
+          <button onClick={()=>setView('screens')}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3"/></svg>TV controls</button>
           <button onClick={() => setView('bookings')}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4"/></svg>
             Online bookings <b>{live.upcomingBookings.length}</b>

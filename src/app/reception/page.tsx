@@ -1,6 +1,5 @@
 'use client';
 
-import { createScreenController } from '../../../electron/screen-mode';
 import { inSetup } from '@/lib/sessionSetup';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSession, signOut } from 'next-auth/react';
@@ -117,14 +116,6 @@ export default function ReceptionPortal() {
     { id: '10800', name: `3 Hours (PKR ${baseRate * 3})`, seconds: 10800, price: baseRate * 3 },
   ];
 
-  const [applyScreen] = useState(() => createScreenController(async (stationId: string, action: string) => {
-    const result = await fetch('/api/tv/control', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stationId, action }),
-    });
-    return result.json();
-  }));
-
   // Data Fetching
   const fetchLiveDashboardData = useCallback(async () => {
     try {
@@ -138,11 +129,6 @@ export default function ReceptionPortal() {
 
       setUpcomingBookings(bookings as unknown as UpcomingBooking[]);
       setDbSessions(activeSess as unknown as Session[]);
-      void fetch('/api/tv/control', { cache: 'no-store' }).then(r => r.json()).then(({configs}) => {
-        for (const tv of configs || []) {
-          void applyScreen(tv, activeSess.find(s => s.consoleId === tv.stationId));
-        }
-      }).catch(error => console.warn('TV configuration unavailable', error));
       setRecentSales(sales as unknown as Sale[]);
       setDbWaitlist(wl as unknown as WaitlistEntry[]);
       setShiftSummary(shift as unknown as ShiftSummary);
@@ -168,7 +154,7 @@ export default function ReceptionPortal() {
     } catch (err: unknown) {
       console.error('Failed to fetch dashboard data:', err);
     }
-  }, [applyScreen]);
+  }, []);
 
   // Initial Load & Polling Interval (15 seconds)
   useEffect(() => {
@@ -995,7 +981,7 @@ export default function ReceptionPortal() {
           )}
 
           {activeTab === 'tv' && (
-            <TvControlPanel />
+            <TvControlPanel stations={consoles} />
           )}
 
           {activeTab === 'pods' && (
